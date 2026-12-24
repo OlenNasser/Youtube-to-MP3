@@ -17,8 +17,8 @@ class ConfigError(Exception):
 class Playlist:
     name: str
     url: str
-    mode: str              # "beets" (tag and file with beets) or "folder"
-    folder: Path = None    # only for mode "folder"
+    mode: str              # "beets", "folder", "albums", or internally "album"
+    folder: Path = None    # for mode "folder"
 
 
 @dataclass
@@ -43,6 +43,7 @@ class Config:
     jellyfin_db: Path = None
     notify_command: list = field(default_factory=list)
     beet: str = "/usr/bin/beet"
+    artist_folders: dict = field(default_factory=dict)
 
     @property
     def work_dir(self):
@@ -72,6 +73,13 @@ def _path(value, where):
     return p
 
 
+def _folders(table):
+    for artist, folder in table.items():
+        if not isinstance(folder, str) or "/" in folder or folder.strip(". ") == "":
+            raise ConfigError(f"[artist_folders]: {artist!r} needs a plain folder name")
+    return table
+
+
 def load(path=None):
     path = Path(path or os.environ.get("JELLYSYNC_CONFIG") or ROOT / "config.toml")
     try:
@@ -81,7 +89,7 @@ def load(path=None):
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"{path}: {e}")
 
-    _take(raw, "config", ("paths", "playlist"), ("mirror", "options"))
+    _take(raw, "config", ("paths", "playlist"), ("mirror", "options", "artist_folders"))
     paths = _take(raw["paths"], "[paths]", ("music", "staging", "state"), ("jellyfin_db",))
     opts = _take(raw.get("options", {}), "[options]", (),
                  ("min_free_gb", "beets_match_threshold", "notify_command", "beet"))
@@ -91,8 +99,8 @@ def load(path=None):
     for i, p in enumerate(raw["playlist"], 1):
         where = f"[[playlist]] #{i}"
         _take(p, where, ("name", "url", "mode"), ("folder",))
-        if p["mode"] not in ("beets", "folder"):
-            raise ConfigError(f'{where}: mode must be "beets" or "folder"')
+        if p["mode"] not in ("beets", "folder", "albums"):
+            raise ConfigError(f'{where}: mode must be "beets", "folder" or "albums"')
         if not re.search(r"[?&]list=[\w-]+", p["url"]):
             raise ConfigError(f"{where}: url has no list=... playlist id")
         folder = None
@@ -126,5 +134,6 @@ def load(path=None):
         state_dir=_path(paths["state"], "paths.state"),
         playlists=playlists, mirror=mirror,
         jellyfin_db=_path(paths["jellyfin_db"], "paths.jellyfin_db") if "jellyfin_db" in paths else None,
+        artist_folders=_folders(raw.get("artist_folders", {})),
         **opts,
     )

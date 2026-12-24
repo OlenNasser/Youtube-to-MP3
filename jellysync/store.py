@@ -38,7 +38,10 @@ class Store:
                 part TEXT PRIMARY KEY, last_ok REAL, failing_since REAL,
                 last_error TEXT, notified REAL);
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS albums (id TEXT PRIMARY KEY, info TEXT NOT NULL, added REAL NOT NULL);
         """)
+        if "extra" not in [c["name"] for c in self.db.execute("PRAGMA table_info(tracks)")]:
+            self.db.execute("ALTER TABLE tracks ADD COLUMN extra TEXT")  # tags for album songs
 
     def close(self):
         self.db.close()
@@ -48,15 +51,16 @@ class Store:
     def playlist_known(self, playlist):
         return self.db.execute("SELECT 1 FROM tracks WHERE playlist=? LIMIT 1", (playlist,)).fetchone() is not None
 
-    def add(self, playlist, entries, state="pending"):
+    def add(self, playlist, entries, state="pending", extra=None):
         """Record songs not seen before. Returns how many were new."""
         now, new = time.time(), 0
         self.db.execute("BEGIN IMMEDIATE")
         try:
             for vid, title in entries:
                 new += self.db.execute(
-                    "INSERT OR IGNORE INTO tracks (playlist, video_id, title, state, added, updated)"
-                    " VALUES (?,?,?,?,?,?)", (playlist, vid, title, state, now, now)).rowcount
+                    "INSERT OR IGNORE INTO tracks (playlist, video_id, title, state, extra, added, updated)"
+                    " VALUES (?,?,?,?,?,?,?)",
+                    (playlist, vid, title, state, json.dumps(extra) if extra else None, now, now)).rowcount
             self.db.execute("COMMIT")
         except BaseException:
             self.db.execute("ROLLBACK")
@@ -97,6 +101,19 @@ class Store:
     def wanted(self):
         return self.db.execute("SELECT * FROM tracks WHERE state IN ('pending','unavailable')"
                                " ORDER BY playlist, added").fetchall()
+
+    # --- albums ---------------------------------------------------------------
+
+    def put_album(self, album_id, info):
+        self.db.execute("INSERT INTO albums VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET info=excluded.info",
+                        (album_id, json.dumps(info), time.time()))
+
+    def albums(self):
+        return [{"id": r["id"], "info": json.loads(r["info"])}
+                for r in self.db.execute("SELECT * FROM albums ORDER BY added")]
+
+    def album_tracks(self):
+        return self.db.execute("SELECT * FROM tracks WHERE playlist LIKE 'album:%'").fetchall()
 
     # --- health ---------------------------------------------------------------
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from jellysync import config, engine, health, library, mirror, proc, runtime, store, youtube  # noqa: E402
+from jellysync import albums, config, engine, health, library, mirror, proc, runtime, store, youtube  # noqa: E402
 from jellysync.youtube import Blocked, Song, Unavailable, YouTubeError  # noqa: E402
 
 A, B, C, D = ("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "-dddddddddd")
@@ -28,13 +28,22 @@ def tone(path, seconds=3, codec="aac"):
 class FakeYouTube:
     def __init__(self, songs):
         self.songs, self.errors, self.downloads, self.list_error = songs, {}, [], None
+        self.album_of, self.albums, self.tags = {}, {}, {}
 
-    def playlist(self, url):
+    def music(self, command, vid):
+        title, artists, album = self.album_of[vid]
+        return {"title": title, "artists": artists, "album": album}
+
+    def album(self, album_id):
+        return json.loads(json.dumps(self.albums[album_id]))
+
+    def playlist(self, url, allow_empty=False):
         if self.list_error:
             raise self.list_error
         return [(v, f"Song {v}") for v in self.songs]
 
-    def download(self, vid, folder, video=False):
+    def download(self, vid, folder, video=False, tags=None):
+        self.tags[vid] = tags
         self.downloads.append(vid)
         if vid in self.errors:
             (folder / "half.part").write_text("x")
@@ -212,6 +221,109 @@ class SyncTests(Base):
             with self.assertRaises(engine.Busy):
                 with engine.lock(self.cfg, "sync"):
                     pass
+
+
+def album_info(album_id, title, artists, tracks, **more):
+    return {"id": album_id, "title": title, "artists": artists, "year": "2013", "type": "Album", "playlist": None,
+            "cover": None, "tracks": [{"id": v, "title": t, "artists": artists} for v, t in tracks], **more}
+
+
+class AlbumTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.cfg.playlists = [config.Playlist("Albums", "https://x/?list=PL2", "albums")]
+        self.yt.albums = {
+            "RAM": album_info("RAM", "Random Access Memories", ["Daft Punk"],
+                              [(A, "Contact"), (B, "Get Lucky (feat. Pharrell)"), (C, "Beyond")]),
+            "HITS": album_info("HITS", "Hits 2013", ["Various"], [(D, "Get Lucky")])}
+        self.yt.album_of = {A: ("Contact", ["Daft Punk"], "RAM"), B: ("Get Lucky", ["Daft Punk"], "HITS"),
+                            C: ("Beyond (Official Audio)", ["Daft Punk"], "RAM")}
+        self.folder = self.cfg.music_dir / "Daft Punk" / "Random Access Memories"
+
+    def files(self):
+        return sorted(str(p.relative_to(self.cfg.music_dir)) for p in self.cfg.music_dir.rglob("*.*"))
+
+    def test_one_song_brings_the_whole_album_with_proper_tags(self):
+        self.yt.songs = [A]
+        self.assertTrue(self.sync())
+        self.assertEqual([p.name for p in sorted(self.folder.iterdir())],
+                         ["Beyond.m4a", "Contact.m4a", "Get Lucky (feat. Pharrell).m4a"])
+        self.assertEqual(self.yt.tags[C], {"title": "Beyond", "artist": "Daft Punk", "album_artist": "Daft Punk",
+                                           "album": "Random Access Memories", "track": "3/3", "disc": "1/1", "date": "2013"})
+
+    def test_saving_a_whole_album_does_not_pull_in_compilations(self):
+        self.yt.songs = [B, A, C]  # B alone would lead to "Hits 2013"
+        self.sync()
+        self.sync()
+        self.assertEqual([a["id"] for a in self.store.albums()], ["RAM"])
+        self.assertEqual(sorted(self.yt.downloads), [A, B, C])
+        self.assertEqual(self.store.counts("Albums"), {"done": 3})
+
+    def test_songs_already_in_the_album_folder_are_kept(self):
+        have = self.cfg.music_dir / "daft punk" / "Random Access Memories"
+        have.mkdir(parents=True)
+        (have / "02 Get Lucky.m4a").write_text("mine")
+        self.yt.songs = [A]
+        self.sync()
+        self.assertNotIn(B, self.yt.downloads)
+        self.assertEqual(len(self.files()), 3)
+        self.assertEqual((have / "02 Get Lucky.m4a").read_text(), "mine")
+
+    def test_artist_folder_names_follow_the_config(self):
+        self.cfg.artist_folders = {"Daft Punk": "Robots"}
+        self.yt.songs = [A]
+        self.sync()
+        self.assertTrue(all(f.startswith("Robots/Random Access Memories/") for f in self.files()))
+
+    def test_failed_album_song_is_retried(self):
+        self.yt.songs = [A]
+        self.yt.errors[B] = YouTubeError("HTTP Error 403")
+        self.sync()
+        self.assertEqual(len(self.files()), 2)
+        del self.yt.errors[B]
+        self.make_due()
+        self.sync()
+        self.assertEqual(len(self.files()), 3)
+        self.assertEqual(len(self.yt.downloads), 4, "finished songs are not fetched again")
+
+    def test_empty_albums_playlist_is_fine(self):
+        self.yt.songs = []
+        self.assertTrue(self.sync())
+
+    def test_song_without_an_album_does_not_stop_others(self):
+        self.yt.songs = [D, A]
+        self.yt.album_of[D] = ("Home recording", ["Someone"], None)
+        self.sync()
+        self.assertEqual(self.state(D, "Albums")["state"], "unavailable")
+        self.assertEqual(len(self.files()), 3)
+
+    def test_dead_album_link_never_brings_another_album(self):
+        self.yt.albums["RAM"]["playlist"] = "OLAK5uy_right"
+        self.yt.music = lambda command, arg: {"album": "RAM"}
+        link = "https://music.youtube.com/playlist?list=OLAK5uy_"
+        self.assertEqual(albums.from_link(self.yt, link + "right")["id"], "RAM")
+        with self.assertRaisesRegex(YouTubeError, "broken"):
+            albums.from_link(self.yt, link + "wrong")
+
+    def test_names_that_must_stay_apart(self):
+        self.assertEqual(albums.key("Creepin' (feat. 21 Savage)"), albums.key("Creepin’"))
+        for a, b in [("Creepin'", "Creepin' (Instrumental)"), ("After Hours", "After Hours (Deluxe)")]:
+            self.assertNotEqual(albums.key(a), albums.key(b))
+
+    def test_old_database_is_upgraded(self):
+        import sqlite3
+        p = self.tmp / "old.db"
+        db = sqlite3.connect(p)
+        db.executescript("""CREATE TABLE tracks (playlist TEXT NOT NULL, video_id TEXT NOT NULL, title TEXT,
+            state TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL DEFAULT 0,
+            last_error TEXT, path TEXT, added REAL NOT NULL, updated REAL NOT NULL, PRIMARY KEY (playlist, video_id));
+            INSERT INTO tracks (playlist, video_id, state, added, updated) VALUES ('Main','x','done',1,1);""")
+        db.close()
+        for _ in range(2):
+            s = store.Store(p)
+            self.assertEqual(s.counts("Main"), {"done": 1})
+            s.add("album:1", [("y", "t")], extra={"a": 1})
+            s.close()
 
 
 class HealthTests(Base):
@@ -436,7 +548,7 @@ class ConfigTests(Base):
         text = (config.ROOT / "config.example.toml").read_text()
         f = self.tmp / "c.toml"
         f.write_text(text)
-        self.assertEqual(len(config.load(f).playlists), 2)
+        self.assertEqual(len(config.load(f).playlists), 3)
         for old, new, message in [
             ('mode = "beets"', 'mode = "beet"', "mode must be"),
             ("max_delete", "max_deletes", "unknown setting"),

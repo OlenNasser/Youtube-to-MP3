@@ -13,7 +13,7 @@ from pathlib import Path
 from .proc import run
 from .youtube import YouTube, YouTubeError
 
-PACKAGES = ["pip", "yt-dlp[default,deno]"]
+PACKAGES = ["pip", "yt-dlp[default,deno]", "ytmusicapi"]
 MAX_AGE = 7 * 86400
 
 

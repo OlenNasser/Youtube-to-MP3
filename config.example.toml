@@ -22,6 +22,15 @@ url = "https://music.youtube.com/playlist?list=PLAYLIST_ID"
 mode = "folder"                # saved straight into one folder
 folder = "/mnt/jellyfin/music/Classical"
 
+[[playlist]]
+name = "Albums"                # put any song here and its WHOLE album is fetched
+url = "https://music.youtube.com/playlist?list=PLAYLIST_ID"
+mode = "albums"                # filed as Artist/Album with cover and track numbers
+
+[artist_folders]                # album artist = folder to use, when they differ
+"Kanye West" = "Kanye"
+"Various Artists" = "Compilations"
+
 [mirror]                       # leave this section out if there is no second server
 host = "203.0.113.1"
 user = "ubuntu"

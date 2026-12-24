@@ -12,6 +12,7 @@ each file really plays, tags it, and files it in the folders Jellyfin already wa
 | `./jellysync.sh status` | Is everything working? What is still waiting? |
 | `./jellysync.sh get` | Download one video or playlist (asks for the details) |
 | `./jellysync.sh get URL --video --to ~/Videos` | The same, without questions |
+| `./jellysync.sh album LINK` | Download a whole album, from a link to it or to any song on it |
 | `./jellysync.sh retry` | Try failed songs again on the next pass |
 | `./jellysync.sh update --rollback` | Go back to the previous yt-dlp |
 
@@ -19,6 +20,17 @@ Settings are in `config.toml` (see `config.example.toml`). To add a playlist, ad
 `[[playlist]]` section; the next pass picks it up.
 
 Logs: `journalctl -u jellysync -u jellysync-mirror -u jellysync-update`
+
+## Whole albums, from anywhere
+
+Give a playlist `mode = "albums"` in `config.toml`. In YouTube Music, save an album (or just
+one song from it) to that playlist. Within 10 minutes the whole album is on its way into
+`Artist/Album/`, with cover, year and track numbers. Songs the folder already has are kept.
+
+Prefer saving the album itself: a single song can also belong to a compilation. The playlist
+must be public or unlisted. You can empty it whenever you like; nothing is deleted.
+
+`[artist_folders]` maps an artist to a differently named folder, such as Kanye West to `Kanye`.
 
 ## Installing
 
@@ -49,7 +61,7 @@ them in `deploy/` if yours differ.
 ## Layout
 
 `jellysync/` the program: `engine` (one sync pass), `youtube`, `library` (beets and folders),
-`store` (SQLite), `mirror`, `runtime` (yt-dlp updates), `health`, `config`, `proc`.
+`store` (SQLite), `albums` (with `ytmusic_helper`), `mirror`, `runtime` (yt-dlp updates), `health`, `config`, `proc`.
 `deploy/` services. `tests/` run with `python3 -m unittest discover tests`.
 
 `archive/` holds the original programs by Olen Nasser, exactly as they were on 2026-12-24.

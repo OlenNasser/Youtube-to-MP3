@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, engine, health, mirror, runtime
+from . import albums, config, engine, health, mirror, runtime
 from .library import Beets, LibraryError, place
 from .store import Store
 from .youtube import YouTube, YouTubeError
@@ -85,6 +85,9 @@ def cmd_get(cfg, store, args):
         url = input("URL of the video or playlist: ").strip()
         video = input("Audio only? (Y/n): ").strip().lower() == "n"
         to = input("Folder to save in (Enter = Jellyfin music library): ").strip() or None
+    if "OLAK5uy_" in url and not to and not video:
+        args.url = url
+        return cmd_album(cfg, store, args)
     if video and not to:
         log("a video needs a folder: --to FOLDER")
         return 2
@@ -111,6 +114,22 @@ def cmd_get(cfg, store, args):
             finally:
                 shutil.rmtree(work, ignore_errors=True)
     return 1 if failed else 0
+
+
+def cmd_album(cfg, store, args):
+    """Queue a whole album, then fetch it right away if no sync is busy."""
+    yt = YouTube(cfg.runtime)
+    info = albums.from_link(yt, args.url)
+    albums.request(cfg, store, info, log)
+    try:
+        with engine.lock(cfg, "sync"):
+            engine.fetch_albums(cfg, store, log, yt, Beets(cfg))
+    except engine.Busy:
+        log("a sync is running; the album will be fetched right after, within 10 minutes")
+        return 0
+    left = len([t for t in store.wanted() if t["playlist"] == albums.PREFIX + info["id"]])
+    log(f"{left} song(s) will be retried later" if left else "album complete")
+    return 0
 
 
 def _copy_place(src, folder, title, vid):
@@ -147,6 +166,10 @@ def cmd_status(cfg, store, args):
             + (f"  ({h['last_error']})" if h["last_error"] else ""))
     for pl in cfg.playlists:
         log(f"{pl.name}: " + (", ".join(f"{n} {s}" for s, n in sorted(store.counts(pl.name).items())) or "nothing yet"))
+    for a in store.albums():
+        n = store.counts(albums.PREFIX + a["id"])
+        ready, total = n.get("done", 0) + n.get("duplicate", 0), sum(n.values())
+        log(f"Album {a['info']['artist']} - {a['info']['title']}: {ready} of {total} songs")
     for t in store.wanted():
         log(f"  waiting: {t['title']} [{t['video_id']}] {t['last_error'] or 'not tried yet'}")
     missing = _not_in_jellyfin(cfg, store)
@@ -186,6 +209,8 @@ def main(argv=None):
     g.add_argument("url", nargs="?")
     g.add_argument("--video", action="store_true", help="keep the picture, not just the sound")
     g.add_argument("--to", help="folder to save in (default: the Jellyfin music library)")
+    b = add("album", cmd_album, "download a whole album from a link to it, or to any song on it")
+    b.add_argument("url")
     u = add("update", cmd_update, "update yt-dlp if it is due")
     u.add_argument("--force", action="store_true")
     u.add_argument("--rollback", action="store_true", help="go back to the previous version")

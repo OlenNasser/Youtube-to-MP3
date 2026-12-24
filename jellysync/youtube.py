@@ -51,9 +51,10 @@ class YouTube:
     def __init__(self, runtime):
         self.base = [runtime / "yt-dlp", "--ignore-config", "--no-update", "--socket-timeout", "30",
                      "--js-runtimes", f"deno:{runtime / 'deno'}"]
+        self.python = runtime / "python"
 
-    def playlist(self, url):
-        """[(video_id, title)] or an exception. Never a silently short or empty list."""
+    def playlist(self, url, allow_empty=False):
+        """[(video_id, title)] or an exception. Never silently empty unless that is expected."""
         r = run([*self.base, "--flat-playlist", "-J", "--", url], timeout=300)
         if not r.ok:
             raise classify(r.last_error())
@@ -63,11 +64,34 @@ class YouTube:
             raise YouTubeError("yt-dlp returned an unreadable playlist")
         songs = [(e["id"], e.get("title") or e["id"]) for e in entries
                  if e and VIDEO_ID.fullmatch(e.get("id") or "")]
-        if not songs:
+        if not songs and not allow_empty:
             raise YouTubeError("playlist came back empty (is it still public?)")
         return songs
 
-    def download(self, vid, folder, video=False):
+    def music(self, command, argument):
+        """Ask YouTube Music, through ytmusic_helper.py in the runtime environment."""
+        r = run([self.python, "-I", Path(__file__).with_name("ytmusic_helper.py"), command, argument], timeout=120)
+        if not r.ok:
+            raise classify(r.last_error())
+        try:
+            return json.loads(r.out)
+        except ValueError:
+            raise YouTubeError("YouTube Music gave an unreadable answer")
+
+    def album(self, album_id):
+        info = self.music("album", album_id)
+        if not info["tracks"]:
+            raise YouTubeError("album came back empty")
+        # The album page may point at music videos, with intros and sound effects. Its playlist
+        # has the album recordings, in the same order.
+        if info["playlist"]:
+            songs = self.playlist(f"https://www.youtube.com/playlist?list={info['playlist']}")
+            if len(songs) == len(info["tracks"]):
+                for track, (vid, _) in zip(info["tracks"], songs):
+                    track["id"] = vid
+        return info
+
+    def download(self, vid, folder, video=False, tags=None):
         """Download one song into folder, check that it really plays, and tag it."""
         fmt = (["-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b", "--merge-output-format", "mp4"]
                if video else
@@ -84,11 +108,11 @@ class YouTube:
             raise YouTubeError("yt-dlp finished without producing a file")
         info = json.loads(info_file.read_text("utf-8"))
         verify(media, info.get("duration"))
-        title, artist = clean_tags(info)
+        title, artist = (tags["title"], tags["artist"]) if tags else clean_tags(info)
+        tags = {**(tags or {"title": title, "artist": artist}), "comment": f"https://www.youtube.com/watch?v={vid}"}
         final = folder / f"tagged{media.suffix}"
         r = run(["/usr/bin/ffmpeg", "-nostdin", "-v", "error", "-i", media, "-map", "0", "-c", "copy",
-                 "-metadata", f"title={title}", "-metadata", f"artist={artist}",
-                 "-metadata", f"comment=https://www.youtube.com/watch?v={vid}", final], timeout=300)
+                 *(x for k, v in tags.items() for x in ("-metadata", f"{k}={v}")), final], timeout=300)
         if not r.ok:
             raise YouTubeError(f"tagging failed: {r.last_error()}")
         media.unlink()
@@ -114,7 +138,7 @@ def verify(media, expected_seconds):
         raise YouTubeError(f"downloaded audio is damaged: {r.last_error()}")
 
 
-_NOISE = re.compile(
+NOISE = re.compile(
     r"\s*[\(\[][^()\[\]]*\b(official|lyrics?|audio|video|visuali[sz]er|music video|fireplace|4k|hd|hq)\b"
     r"[^()\[\]]*[\)\]]", re.I)
 
@@ -125,7 +149,7 @@ def clean_tags(info):
         artist = info.get("artist") or ", ".join(info["artists"])
         return info["track"].strip(), artist.strip()
     raw = (info.get("title") or info["id"]).strip()
-    title = _NOISE.sub("", raw).strip(" -–|") or raw
+    title = NOISE.sub("", raw).strip(" -–|") or raw
     channel = re.sub(r"( - Topic|VEVO)$", "", info.get("channel") or info.get("uploader") or "").strip()
     m = re.match(r"(.+?)\s+[-–—]\s+(.+)", title)
     if m:
