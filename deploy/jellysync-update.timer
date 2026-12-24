@@ -1,0 +1,10 @@
+[Unit]
+Description=jellysync: keep yt-dlp current
+
+[Timer]
+OnCalendar=*-*-* 05:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

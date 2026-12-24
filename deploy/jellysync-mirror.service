@@ -1,0 +1,15 @@
+[Unit]
+Description=jellysync: copy music to the second server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=oboonkero
+ExecStart=/home/oboonkero/Coding/venv/Documents/Youtube-to-MP3/jellysync.sh mirror
+TimeoutStartSec=8h
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/mnt/jellyfin/music /mnt/jellyfin/beets /home/oboonkero/.local/state/jellysync /home/oboonkero/.config/beets /home/oboonkero/.cache

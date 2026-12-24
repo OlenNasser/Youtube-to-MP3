@@ -1,0 +1,10 @@
+[Unit]
+Description=jellysync: copy music to the second server
+
+[Timer]
+OnCalendar=*:5/15
+RandomizedDelaySec=30
+Persistent=true
+
+[Install]
+WantedBy=timers.target
