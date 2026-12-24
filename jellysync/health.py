@@ -7,7 +7,8 @@ from .proc import run
 
 HOUR = 3600
 # How long each part may keep failing before it is worth bothering anyone.
-GRACE = {"playlist": 6 * HOUR, "songs": 0, "mirror": 24 * HOUR, "update": 14 * 24 * HOUR, "disk": 0}
+GRACE = {"playlist": 6 * HOUR, "songs": 0, "mirror": 24 * HOUR, "update": 14 * 24 * HOUR, "disk": 0,
+         "history": 48 * HOUR, "recap": 72 * HOUR}
 REMIND_EVERY = 7 * 24 * HOUR
 
 

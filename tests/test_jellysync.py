@@ -14,7 +14,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from jellysync import albums, config, engine, health, library, mirror, proc, runtime, store, youtube  # noqa: E402
+from jellysync import albums, config, engine, health, library, lyrics, mirror, proc, runtime, singles, store, youtube  # noqa: E402
+from jellysync import __main__ as cli  # noqa: E402
 from jellysync.youtube import Blocked, Song, Unavailable, YouTubeError  # noqa: E402
 
 A, B, C, D = ("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "-dddddddddd")
@@ -55,7 +56,13 @@ class FakeYouTube:
 
 class FakeBeets:
     def __init__(self, music):
-        self.music, self.have, self.duplicates = music, {}, set()
+        self.music, self.have, self.duplicates, self.loose = music, {}, set(), []
+
+    def singles(self, folder):
+        return [s for s in self.loose if folder in s[1].parents]
+
+    def forget(self, item):
+        self.loose = [s for s in self.loose if s[0] != item]
 
     def find(self, vid):
         return self.have.get(vid)
@@ -324,6 +331,197 @@ class AlbumTests(Base):
             self.assertEqual(s.counts("Main"), {"done": 1})
             s.add("album:1", [("y", "t")], extra={"a": 1})
             s.close()
+
+
+class SinglesTests(Base):
+    """Real audio and fingerprints, with a small stand-in for Jellyfin's database."""
+
+    def setUp(self):
+        import sqlite3
+        super().setUp()
+        self.album = self.cfg.music_dir / "Artist" / "Album"
+        self.loose = self.cfg.music_dir / "Non-Album" / "Artist"
+        self.album.mkdir(parents=True)
+        self.loose.mkdir(parents=True)
+        self.noise(self.album / "Song.m4a", 1)
+        self.single = self.loose / "Song.m4a"
+        self.noise(self.single, 1, "64k")  # same recording, different encoding
+        self.beets.loose = [("7", self.single, "Song (Official Video)")]
+        self.store.add("Main", [(D, "Song")])
+        self.store.finish("Main", D, "done", self.single)
+        self.store.add("album:X", [(A, "Song")], extra={"artist": "Artist", "album_artist": "Artist"})
+        self.store.finish("album:X", A, "done", self.album / "Song.m4a")
+        self.store.put_album("X", {"title": "Album", "artist": "Artist", "cover": None, "folder": str(self.album)})
+        self.cfg.jellyfin_db = self.tmp / "jf" / "library.db"
+        (self.tmp / "jf" / "playlists" / "Mine").mkdir(parents=True)
+        self.jf = sqlite3.connect(self.cfg.jellyfin_db, isolation_level=None)
+        self.addCleanup(self.jf.close)
+        self.jf.execute("CREATE TABLE TypedBaseItems (guid BLOB, Path TEXT, UserDataKey TEXT)")
+        self.jf.execute("CREATE TABLE UserDatas (key TEXT, isFavorite INT)")
+        self.jf.execute("INSERT INTO TypedBaseItems VALUES (?,?,'k')", (b"0123456789abcdef", str(self.single)))
+
+    @staticmethod
+    def noise(path, seed, rate="128k", seconds=20):
+        """Something with structure: random notes, repeatable by seed."""
+        import random
+        rnd = random.Random(seed)
+        notes = "+".join(f"sin({rnd.randint(200, 2000)}*2*PI*t)*between(t,{i},{i + 1})" for i in range(seconds))
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc='{notes}':d={seconds}",
+                        "-c:a", "aac", "-b:a", rate, str(path)], check=True)
+
+    def replace(self):
+        singles.replace_singles(self.cfg, self.store, self.beets, self.logs.append)
+
+    def test_album_copy_replaces_the_single_which_is_kept_aside(self):
+        self.replace()
+        self.assertFalse(self.single.exists())
+        self.assertTrue((singles.set_aside_dir(self.cfg) / "Non-Album/Artist/Song.m4a").is_file())
+        self.assertEqual(self.beets.loose, [])
+        self.assertEqual(self.state(D)["path"], str(self.album / "Song.m4a"))
+        self.assertEqual(self.state(D)["state"], "done", "so it is not downloaded again")
+
+    def test_favourites_and_playlists_are_respected(self):
+        self.jf.execute("INSERT INTO UserDatas VALUES ('k', 1)")
+        self.replace()
+        self.assertTrue(self.single.exists())
+        self.jf.execute("DELETE FROM UserDatas")
+        self.replace()
+        self.assertTrue(self.single.exists(), "looked at again only the next day")
+        with mock.patch.object(singles.time, "strftime", return_value="2099-01-01"):
+            self.replace()
+        self.assertFalse(self.single.exists())
+        (self.tmp / "jf/playlists/Mine/playlist.xml").write_text(f"<Path>{self.single}</Path>")
+        self.assertIn("playlist", singles._wanted_in_jellyfin(self.cfg, self.single))
+
+    def test_any_doubt_keeps_the_single(self):
+        self.cfg.jellyfin_db = self.tmp / "nope.db"
+        self.replace()
+        self.assertTrue(self.single.exists())
+        self.cfg.jellyfin_db = None
+        self.assertTrue(singles._wanted_in_jellyfin(self.cfg, self.single))
+
+    def test_same_title_but_other_recording_or_version_stays(self):
+        self.single.unlink()
+        self.noise(self.single, 2)
+        self.replace()
+        self.assertTrue(self.single.exists())
+        self.assertNotEqual(singles.title_key("Song (Live)"), singles.title_key("Song"))
+        self.assertEqual(singles.title_key("Song (feat. X) [Remastered 2009]"), singles.title_key("Song"))
+
+    def test_new_single_is_skipped_if_an_album_has_it(self):
+        self.assertEqual(singles.album_copy(self.cfg, self.single, "Song"), self.album / "Song.m4a")
+        self.assertIsNone(singles.album_copy(self.cfg, self.single, "Another"))
+
+
+class LyricsTests(Base):
+    SYNCED = "[00:01.00] La la"
+
+    def setUp(self):
+        import sqlite3
+        super().setUp()
+        self.cfg.jellyfin_db = self.tmp / "library.db"
+        self.cfg.artist_folders = {"Kanye West": "Kanye"}
+        self.jf = sqlite3.connect(self.cfg.jellyfin_db, isolation_level=None)
+        self.addCleanup(self.jf.close)
+        self.jf.execute("CREATE TABLE TypedBaseItems (guid BLOB, type TEXT, Path TEXT, Name TEXT, Artists TEXT, RunTimeTicks INT)")
+        self.jf.execute("CREATE TABLE mediastreams (ItemId BLOB, StreamType TEXT)")
+        self.asked = []
+
+    def song(self, path, name="", artists=None, seconds=200):
+        p = self.cfg.music_dir / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("x")
+        self.jf.execute("INSERT INTO TypedBaseItems VALUES (?,?,?,?,?,?)",
+                        (path.encode(), "X.Audio.Audio", str(p), name, artists, seconds * 10 ** 7))
+        return p
+
+    def result(self, artist, title, duration=200, synced=SYNCED, plain="La la"):
+        return {"artistName": artist, "trackName": title, "duration": duration, "syncedLyrics": synced, "plainLyrics": plain}
+
+    def fetch(self, *results):
+        def search(q):
+            self.asked.append(q)
+            return list(results)
+        return lyrics.fetch_missing(self.cfg, self.store, self.logs.append, search, pause=0)
+
+    def test_featured_artists_and_accents_do_not_matter(self):
+        p = self.song("The Weeknd/Features/Curve.m4a", "Curve", "Gucci Mane feat. The Weeknd")
+        q = self.song("X/Y/Blue Christmas.m4a", "Blue Christmas", "Céline Dion")
+        self.assertEqual(self.fetch(self.result("Gucci Mane", "Curve (feat. The Weeknd)"),
+                                    self.result("Celine Dion", "Blue Christmas")), 2)
+        self.assertEqual(p.with_suffix(".lrc").read_text(), self.SYNCED + "\n")
+        self.assertTrue(q.with_suffix(".lrc").exists())
+
+    def test_untagged_songs_use_the_file_and_folder_name(self):
+        a = self.song("Kanye/Graduation/03 Stronger.m4a", "03 Stronger")
+        b = self.song("Christmas/Wham! - Last Christmas (Official Video).m4a", "Wham! - Last Christmas")
+        self.assertEqual(self.fetch(self.result("Kanye West", "Stronger"), self.result("Wham!", "Last Christmas")), 2)
+        self.assertTrue(a.with_suffix(".lrc").exists() and b.with_suffix(".lrc").exists())
+
+    def test_wrong_lyrics_are_never_taken(self):
+        p = self.song("A/B/Song.m4a", "Song", "Artist")
+        self.assertEqual(self.fetch(self.result("Artist", "Song", 300), self.result("Someone Else", "Song"),
+                                    self.result("Artist", "Song (Live)"), self.result("Artist", "Other")), 0)
+        self.assertFalse(lyrics._sidecar(p))
+
+    def test_unsynced_lyrics_are_a_fallback(self):
+        p = self.song("A/B/Song.m4a", "Song", "Artist")
+        self.fetch(self.result("Artist", "Song", 206), self.result("Artist", "Song", synced=None, plain="Words"))
+        self.assertEqual(p.with_suffix(".txt").read_text(), "Words\n")
+
+    def test_tags_of_another_song_are_not_trusted(self):
+        self.song("Akon/Hits/Akon - Smack That (Official Video).m4a", "Smack Dab in the Middle", "Janice McClain")
+        self.assertEqual(self.fetch(self.result("Janice McClain", "Smack Dab in the Middle")), 0)
+        fits = lambda name, title: lyrics.tag_fits_file(self.cfg, self.cfg.music_dir / name, title)
+        self.assertTrue(fits("M/A/10AMSave The World.m4a", "10AM / Save the World"))
+        self.assertTrue(fits("Non-Album/My Love to Keep Me Warm [Mv/06mE].m4a", "My Love to Keep Me Warm"))
+
+    def test_misses_wait_and_existing_lyrics_are_kept(self):
+        self.song("A/B/Song.m4a", "Song", "Artist")
+        mine = self.song("A/B/Mine.m4a", "Mine", "Artist").with_suffix(".lrc")
+        mine.write_text("my own")
+        self.fetch()
+        n = len(self.asked)
+        self.fetch(self.result("Artist", "Mine"))
+        self.assertEqual(len(self.asked), n, "not asked again the same day")
+        self.assertEqual(mine.read_text(), "my own")
+
+    def test_unreachable_service_blames_no_song(self):
+        p = self.song("A/B/Song.m4a", "Song", "Artist")
+        with mock.patch.object(lyrics, "_search", side_effect=lyrics.Unreachable("HTTP 500")):
+            lyrics.fetch_missing(self.cfg, self.store, self.logs.append)
+        with mock.patch.object(lyrics, "_search", side_effect=lyrics.Busy()):
+            lyrics.fetch_missing(self.cfg, self.store, self.logs.append)
+        self.assertTrue(self.store.lyrics_due(p))
+
+    def test_small_batches(self):
+        for i in range(5):
+            self.song(f"A/B/Song{i}.m4a", f"Song{i}", "Artist")
+        search = lambda q: []
+        lyrics.fetch_missing(self.cfg, self.store, self.logs.append, search, songs=2, pause=0)
+        self.assertEqual(self.store.lyrics_counts()[1], 2)
+        lyrics.fetch_missing(self.cfg, self.store, self.logs.append, search, songs=9, pause=0)
+        self.assertEqual(self.store.lyrics_counts()[1], 5)
+
+
+class HistoryTests(Base):
+    def collect(self, script):
+        fake = self.tmp / "run.sh"
+        fake.write_text("#!/bin/sh\n" + script)
+        fake.chmod(0o755)
+        self.cfg.jellyfin_db = self.tmp / "library.db"
+        with mock.patch.object(cli, "WRAPPED", fake), mock.patch.object(cli, "log", self.logs.append):
+            cli._history(self.cfg, self.store)
+        return {h["part"]: h for h in self.store.health()}
+
+    def test_collects_then_builds(self):
+        h = self.collect(f'echo "$1" >> {self.tmp}/calls')
+        self.assertEqual((self.tmp / "calls").read_text().split(), ["collect", "auto"])
+        self.assertFalse(h["history"]["failing_since"] or h["recap"]["failing_since"])
+
+    def test_failure_is_recorded_not_raised(self):
+        h = self.collect("echo 'wrapped collect: no database' >&2; exit 1")
+        self.assertIn("no database", h["history"]["last_error"])
 
 
 class HealthTests(Base):

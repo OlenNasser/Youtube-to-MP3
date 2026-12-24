@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import albums
+from . import albums, singles
 from .library import Beets, LibraryError, place
 from .youtube import Blocked, Unavailable, YouTube, YouTubeError
 
@@ -92,6 +92,10 @@ def fetch_albums(cfg, store, log, youtube, beets, pause=2):
         shutil.rmtree(cfg.work_dir / "cover", ignore_errors=True)
         if not going:
             return False
+    try:
+        singles.replace_singles(cfg, store, beets, log)
+    except (LibraryError, OSError) as e:
+        log(f"could not compare singles with albums, will retry: {e}")
     return True
 
 
@@ -103,7 +107,7 @@ def _fetch_due(cfg, store, log, youtube, beets, pl, pause):
         try:
             state, path = _fetch(cfg, store, youtube, beets, pl, t)
             store.finish(pl.name, vid, state, path)
-            log(f"{label}: {title}: " + (f"added {path}" if path else "already in the library"))
+            log(f"{label}: {title}: " + (f"added {path}" if state == "done" else "already in the library"))
         except Blocked as e:
             store.put("want_update", True)
             # Move this song back in the queue, or one that always fails like this would
@@ -136,6 +140,9 @@ def _fetch(cfg, store, youtube, beets, pl, t):
         tags = json.loads(t["extra"]) if t["extra"] else None
         song = youtube.download(vid, work, tags=tags)
         if pl.mode == "beets":
+            on_album = singles.album_copy(cfg, song.file, song.title)
+            if on_album:
+                return "duplicate", on_album
             path = beets.add(song.file, vid, song.title)
             if path is None:
                 return "duplicate", None

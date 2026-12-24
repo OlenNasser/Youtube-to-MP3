@@ -87,6 +87,20 @@ class Beets:
             if attempt == 2 or not self._forget_missing(vid, title):
                 return None
 
+    def singles(self, folder):
+        """[(beets id, path, title)] of the loose songs in folder."""
+        r = run([self.beet, "ls", "-f", "$id\t$path\t$title", "singleton:true"], timeout=60)
+        if not r.ok:
+            raise LibraryError(f"beets lookup failed: {r.last_error()}")
+        rows = [line.split("\t") for line in r.out.splitlines()]
+        return [(x[0], Path(x[1]), x[2]) for x in rows if len(x) == 3 and folder in Path(x[1]).parents]
+
+    def forget(self, item):
+        """Drop one entry from the beets database. Without -d this deletes no files."""
+        r = run([self.beet, "remove", "-f", f"id:{item}"], timeout=60)
+        if not r.ok:
+            raise LibraryError(f"beets could not forget item {item}: {r.last_error()}")
+
     def _forget_missing(self, vid, title):
         r = run([self.beet, "ls", "-f", "$id\t$path\t$title\t$ytid", "singleton:true"], timeout=60)
         if not r.ok:

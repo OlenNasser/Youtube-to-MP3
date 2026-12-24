@@ -32,6 +32,14 @@ must be public or unlisted. You can empty it whenever you like; nothing is delet
 
 `[artist_folders]` maps an artist to a differently named folder, such as Kanye West to `Kanye`.
 
+## Your year in music
+
+`wrapped/` makes a yearly recap from what was played on Jellyfin. Every sync saves new plays in
+`~/.local/state/jellysync/wrapped/history.db`, because Jellyfin's Playback Reporting plugin only
+keeps about three months. From 1 December the page is rebuilt daily as `wrapped/reports/YEAR.html`
+in the same folder. To build one by hand: `wrapped/run.sh report 2026`. The history stays on this
+PC; only artist names are sent out, to MusicBrainz, to look up genres.
+
 ## Installing
 
     cp config.example.toml config.toml      # then edit it
@@ -56,12 +64,17 @@ them in `deploy/` if yours differ.
 - **The mirror (optional, off here) cannot wipe the server.** It refuses if the local library looks emptied or
   if more than `max_delete` files would go.
 - **It speaks up.** A lasting problem gives a desktop notice, and one more when it is fixed.
+- **One copy per recording.** When an album contains a song you had as a single, the single is
+  moved to `beets/.replaced-singles`, unless it is a favourite or in a Jellyfin playlist. A new
+  single is skipped if an album already has it. Titles, length and audio must all match.
+- **Lyrics.** Songs that Jellyfin has no lyrics for are looked up on LRCLIB (only artist and
+  title are sent) and saved next to the song. Misses are tried again after a day, a week, then monthly.
 - Taking a song off a playlist never deletes the music.
 
 ## Layout
 
 `jellysync/` the program: `engine` (one sync pass), `youtube`, `library` (beets and folders),
-`store` (SQLite), `albums` (with `ytmusic_helper`), `mirror`, `runtime` (yt-dlp updates), `health`, `config`, `proc`.
+`store` (SQLite), `albums` (with `ytmusic_helper`), `singles`, `lyrics`, `mirror`, `runtime` (yt-dlp updates), `health`, `config`, `proc`.
 `deploy/` services. `tests/` run with `python3 -m unittest discover tests`.
 
 `archive/` holds the original programs by Olen Nasser, exactly as they were on 2026-12-24.

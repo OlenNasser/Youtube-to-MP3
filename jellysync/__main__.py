@@ -8,10 +8,13 @@ import sys
 import time
 from pathlib import Path
 
-from . import albums, config, engine, health, mirror, runtime
+from . import albums, config, engine, health, lyrics, mirror, runtime
 from .library import Beets, LibraryError, place
+from .proc import run
 from .store import Store
 from .youtube import YouTube, YouTubeError
+
+WRAPPED = config.ROOT / "wrapped" / "run.sh"
 
 
 def log(message):
@@ -23,8 +26,33 @@ def cmd_sync(cfg, store, args):
         try:
             engine.sync(cfg, store, log)
         finally:
+            _lyrics(cfg, store)
+            _history(cfg, store)
             health.report(cfg, store, log)
     return 0  # problems with single songs are tracked in the store, not as a crash
+
+
+def _lyrics(cfg, store):
+    """Nice to have: nothing here may disturb the music."""
+    if cfg.lyrics and cfg.jellyfin_db:
+        try:
+            lyrics.fetch_missing(cfg, store, log)
+        except (OSError, sqlite3.Error, ValueError) as e:
+            log(f"lyrics: skipped this time: {e}")
+
+
+def _history(cfg, store):
+    """Save listening history before Jellyfin's plugin drops it, and build the yearly recap."""
+    if not (cfg.history and cfg.jellyfin_db):
+        return
+    for part, command, limit in (("history", "collect", 120), ("recap", "auto", 300)):
+        r = run([WRAPPED, command], timeout=limit)
+        if r.ok:
+            store.ok(part)
+        else:
+            store.bad(part, r.last_error())
+            log(f"{part}: failed, will retry: {r.last_error()}")
+            return
 
 
 def cmd_mirror(cfg, store, args):
@@ -170,6 +198,9 @@ def cmd_status(cfg, store, args):
         n = store.counts(albums.PREFIX + a["id"])
         ready, total = n.get("done", 0) + n.get("duplicate", 0), sum(n.values())
         log(f"Album {a['info']['artist']} - {a['info']['title']}: {ready} of {total} songs")
+    found, tried = store.lyrics_counts()
+    if tried:
+        log(f"Lyrics: found {found} of the {tried} songs that had none")
     for t in store.wanted():
         log(f"  waiting: {t['title']} [{t['video_id']}] {t['last_error'] or 'not tried yet'}")
     missing = _not_in_jellyfin(cfg, store)
@@ -224,6 +255,7 @@ def main(argv=None):
         cfg = config.load(args.config)
         store = Store(cfg.state_dir / "state.db")
         store.keep_only({"disk", "songs", "update", *(["mirror"] if cfg.mirror else []),
+                         *(["history", "recap"] if cfg.history and cfg.jellyfin_db else []),
                          *(f"playlist:{p.name}" for p in cfg.playlists)})
     except (config.ConfigError, sqlite3.Error, OSError) as e:
         log(f"error: {e}")

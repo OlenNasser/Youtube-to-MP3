@@ -42,6 +42,8 @@ class Config:
     beets_match_threshold: float = 0.15
     jellyfin_db: Path = None
     notify_command: list = field(default_factory=list)
+    lyrics: bool = True
+    history: bool = True
     beet: str = "/usr/bin/beet"
     artist_folders: dict = field(default_factory=dict)
 
@@ -92,7 +94,7 @@ def load(path=None):
     _take(raw, "config", ("paths", "playlist"), ("mirror", "options", "artist_folders"))
     paths = _take(raw["paths"], "[paths]", ("music", "staging", "state"), ("jellyfin_db",))
     opts = _take(raw.get("options", {}), "[options]", (),
-                 ("min_free_gb", "beets_match_threshold", "notify_command", "beet"))
+                 ("min_free_gb", "beets_match_threshold", "notify_command", "beet", "lyrics", "history"))
     music = _path(paths["music"], "paths.music")
 
     playlists = []

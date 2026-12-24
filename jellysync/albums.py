@@ -2,6 +2,7 @@
 
 import json
 import re
+import unicodedata
 import urllib.request
 from collections import Counter
 
@@ -14,7 +15,8 @@ PREFIX = "album:"
 
 def key(text):
     """For comparing names. Ignores "(feat. X)" but keeps "(Instrumental)", "(Deluxe)" and so on."""
-    text = re.sub(r"[(\[]\s*(feat|ft|with)\b.*?[)\]]", " ", (text or "").casefold())
+    text = "".join(c for c in unicodedata.normalize("NFKD", (text or "").casefold()) if not unicodedata.combining(c))
+    text = re.sub(r"[(\[]\s*(feat|ft|with)\b.*?[)\]]", " ", text)
     return " ".join(re.findall(r"\w+", text.replace("’", "'").replace("'", "")))
 
 

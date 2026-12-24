@@ -38,6 +38,7 @@ class Store:
                 part TEXT PRIMARY KEY, last_ok REAL, failing_since REAL,
                 last_error TEXT, notified REAL);
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+            CREATE TABLE IF NOT EXISTS lyrics (path TEXT PRIMARY KEY, found INT, tries INT, next_try REAL);
             CREATE TABLE IF NOT EXISTS albums (id TEXT PRIMARY KEY, info TEXT NOT NULL, added REAL NOT NULL);
         """)
         if "extra" not in [c["name"] for c in self.db.execute("PRAGMA table_info(tracks)")]:
@@ -112,8 +113,26 @@ class Store:
         return [{"id": r["id"], "info": json.loads(r["info"])}
                 for r in self.db.execute("SELECT * FROM albums ORDER BY added")]
 
+    def moved(self, old, new):
+        self.db.execute("UPDATE tracks SET path=? WHERE path=?", (str(new), str(old)))
+
     def album_tracks(self):
         return self.db.execute("SELECT * FROM tracks WHERE playlist LIKE 'album:%'").fetchall()
+
+    # --- lyrics ---------------------------------------------------------------
+
+    def lyrics_due(self, path):
+        r = self.db.execute("SELECT next_try FROM lyrics WHERE path=?", (str(path),)).fetchone()
+        return not r or r["next_try"] <= time.time()
+
+    def lyrics_tried(self, path, found, delays):
+        r = self.db.execute("SELECT tries FROM lyrics WHERE path=?", (str(path),)).fetchone()
+        tries = r["tries"] if r else 0
+        self.db.execute("INSERT OR REPLACE INTO lyrics VALUES (?,?,?,?)",
+                        (str(path), found, tries + 1, time.time() + delays[min(tries, len(delays) - 1)]))
+
+    def lyrics_counts(self):
+        return self.db.execute("SELECT COALESCE(SUM(found),0), COUNT(*) FROM lyrics").fetchone()
 
     # --- health ---------------------------------------------------------------
 

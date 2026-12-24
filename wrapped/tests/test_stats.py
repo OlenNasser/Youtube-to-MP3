@@ -1,0 +1,94 @@
+import json
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+from wrapped import auto, genres, history, names, stats
+from wrapped.paths import Paths
+
+
+def row(started, title="Alpha", artist="Nobody", duration=100, length=200, album="Blank", resolved=1):
+    return {"started": started, "user_id": "u1", "title": title, "artist": artist,
+            "album_artist": artist, "album": album, "duration": duration, "length": length,
+            "path": "", "resolved": resolved}
+
+
+def snapshot(title, plays, artist="Nobody"):
+    return {"title": title, "artist": artist, "album_artist": artist, "path": "", "plays": plays}
+
+
+class StatsTest(unittest.TestCase):
+    def test_durations_are_clamped(self):
+        plays = stats.prepare([row("2026-10-01 10:00:00", duration=9734),
+                               row("2026-10-02 10:00:00", duration=-2147483648),
+                               row("2026-10-03 10:00:00", duration=9000, length=None, title="Lost")])
+        self.assertEqual([p.seconds for p in plays], [200, 0, stats.UNKNOWN_LENGTH_CAP])
+
+    def test_a_stream_counts_from_thirty_seconds(self):
+        s = stats.compute(2026, [row("2026-10-01 10:00:00", duration=29),
+                                 row("2026-10-01 11:00:00", duration=30)])
+        self.assertEqual((s["streams"], s["starts"], s["seconds"]), (1, 2, 59))
+
+    def test_years_split_at_local_midnight(self):
+        rows = [row("2026-12-31 23:59:59.9999999"), row("2027-01-01 00:00:00.0000000")]
+        self.assertEqual(stats.compute(2026, rows)["streams"], 1)
+        self.assertEqual(stats.compute(2027, rows)["start"], "2027-01-01")
+        self.assertIsNone(stats.compute(2025, rows))
+
+    def test_songs_are_counted_by_name_not_id(self):
+        s = stats.compute(2026, [
+            row("2026-10-01 10:00:00", "Alpha", "Ye"),
+            row("2026-10-02 10:00:00", "Alpha (Official Video)", "Kanye West feat. Guest"),
+            row("2026-10-03 10:00:00", "Kanye West - Alpha", "")])
+        self.assertEqual((s["unique_songs"], s["unique_artists"]), (1, 1))
+
+    def test_streak(self):
+        self.assertEqual(stats.streak(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-05"])[0], 3)
+
+    def test_discovery_needs_no_earlier_play_in_lifetime_counts(self):
+        rows = [row(f"2026-10-0{d} 1{n}:00:00", title) for d in (2, 3, 4)
+                for n, title in enumerate(("Fresh", "Old"))]
+        snapshots = {"2026-12-24": [snapshot("Fresh", 3), snapshot("Old", 40)]}
+        found = stats.compute(2026, rows, snapshots)["discoveries"]
+        self.assertEqual([x["title"] for x in found], ["Fresh"])
+
+    def test_names(self):
+        self.assertEqual(names.parse_item_name("A - B (Live) (T R A P)"), ("A", "B (Live)", "T R A P"))
+        self.assertEqual(names.parse_item_name("Not Known - XTCY (Not Known)"), ("", "XTCY", ""))
+        self.assertEqual(names.resolve("", "", "Material Girl", "/x/music/The Weeknd/Mix/a.m4a"),
+                         ("The Weeknd", "Material Girl"))
+        self.assertEqual(names.primary_artist("Earth, Wind & Fire"), "Earth, Wind & Fire")
+
+    def test_genre_slide_needs_enough_coverage(self):
+        def fetch(artist):
+            tag = {"A": "pop", "B": "rock"}.get(artist)
+            tags = [{"name": tag, "count": 1}] if tag else []
+            return {"artists": [{"name": artist, "score": 100, "tags": tags}]}
+
+        with tempfile.TemporaryDirectory() as folder:
+            db = history.connect(Path(folder) / "h.db")
+            self.addCleanup(db.close)
+            found = genres.breakdown(db, [("A", 6), ("B", 4)], fetch, pause=0)
+            self.assertEqual([g for g, _ in found], ["Pop", "Rock"])
+            self.assertIsNone(genres.breakdown(db, [("A", 1), ("Z", 9)], fetch, pause=0))
+
+            def offline(artist):
+                raise OSError("no network")
+            self.assertIsNone(genres.breakdown(db, [("Q", 5)], offline, pause=0))
+            self.assertIsNone(db.execute("SELECT 1 FROM genres WHERE artist='Q'").fetchone())
+            self.assertEqual(json.loads(db.execute(
+                "SELECT genres FROM genres WHERE artist='A'").fetchone()[0]), ["Pop"])
+
+    def test_auto_is_idle_outside_the_year_end(self):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = Paths(state=Path(folder))
+            at = lambda *d: datetime(*d).timestamp()
+            self.assertIsNone(auto.due(paths, at(2027, 6, 1)))
+            self.assertIsNone(auto.due(paths, at(2027, 11, 30, 23)))
+            self.assertEqual(auto.due(paths, at(2027, 12, 1)), 2027)
+            self.assertEqual(auto.due(paths, at(2028, 1, 1)), 2027)
+
+
+if __name__ == "__main__":
+    unittest.main()
