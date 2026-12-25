@@ -51,7 +51,7 @@ def fetch_missing(cfg, store, log, search=None, songs=15, seconds=90, pause=1.0)
             break  # the next pass carries on
         looked += 1
         if best:
-            _save(cfg, path, *best)
+            _save(path, *best)
             found += 1
         store.lyrics_tried(path, bool(best), RETRY)
     if found:
@@ -137,16 +137,16 @@ def choose(results, title, names, length):
     return min(good)[2:] if good else None
 
 
-def _save(cfg, path, suffix, text):
-    tmp = cfg.work_dir / "lyrics.tmp"
-    tmp.parent.mkdir(parents=True, exist_ok=True)
+def _save(path, suffix, text):
+    # Next to the song: the service sees the music and staging folders as different disks.
+    tmp = path.with_name(".jellysync-lyrics.part")
     tmp.write_text(text.strip() + "\n", "utf-8")
     try:
         os.link(tmp, path.with_suffix(suffix))  # appears complete, and never replaces a file
     except FileExistsError:
         pass
     finally:
-        tmp.unlink()
+        tmp.unlink(missing_ok=True)
 
 
 def _search(query):

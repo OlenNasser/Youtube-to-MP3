@@ -5,9 +5,11 @@ that is a Jellyfin favourite or in a playlist is left alone, and so is everythin
 that cannot be checked. Replaced singles are moved aside, never deleted.
 """
 
+import filecmp
 import html
 import os
 import re
+import shutil
 import sqlite3
 import time
 import uuid
@@ -100,7 +102,15 @@ def _set_aside(cfg, path):
     while dest.exists():
         n += 1
         dest = dest.with_name(f"{path.stem} ({n}){path.suffix}")
-    os.rename(path, dest)
+    # Copy, check, then remove: to the service these folders are different disks.
+    part = dest.with_name(dest.name + ".part")
+    shutil.copy2(path, part)
+    with open(part, "rb") as f:
+        os.fsync(f.fileno())
+    if not filecmp.cmp(path, part, shallow=False):
+        raise OSError(f"copying {path.name} went wrong; it was left where it is")
+    os.rename(part, dest)
+    path.unlink()
     try:
         path.parent.rmdir()  # only succeeds if nothing else is in there
     except OSError:

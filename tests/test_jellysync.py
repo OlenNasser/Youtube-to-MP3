@@ -333,6 +333,32 @@ class AlbumTests(Base):
             s.close()
 
 
+class SeparateDisksTests(Base):
+    """The systemd service sees the music and staging folders as different disks."""
+
+    def test_every_move_between_them_works(self):
+        import errno
+        real_link, real_rename = os.link, os.rename
+
+        def guard(real):
+            def move(a, b):
+                if (self.cfg.music_dir in Path(a).parents) != (self.cfg.music_dir in Path(b).parents):
+                    raise OSError(errno.EXDEV, "Invalid cross-device link")
+                return real(a, b)
+            return move
+        src = self.cfg.work_dir / "new.m4a"
+        src.parent.mkdir(parents=True, exist_ok=True)
+        src.write_text("audio")
+        with mock.patch.object(os, "link", guard(real_link)), mock.patch.object(os, "rename", guard(real_rename)):
+            song = library.place(src, self.cfg.music_dir / "Classical", "Song", A)
+            lyrics._save(song, ".lrc", "[00:01.00] La")
+            self.assertFalse(src.exists())
+            self.assertEqual({p.name for p in song.parent.iterdir()}, {"Song.m4a", "Song.lrc"})
+            singles._set_aside(self.cfg, song)
+        self.assertEqual((singles.set_aside_dir(self.cfg) / "Classical/Song.m4a").read_text(), "audio")
+        self.assertFalse(song.exists())
+
+
 class SinglesTests(Base):
     """Real audio and fingerprints, with a small stand-in for Jellyfin's database."""
 

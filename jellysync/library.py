@@ -7,7 +7,9 @@ folder mode:  the song goes straight into one folder (Classical).
 Both end in a rename on one filesystem, so Jellyfin sees a whole song or nothing.
 """
 
+import errno
 import os
+import shutil
 import re
 import unicodedata
 from pathlib import Path
@@ -26,6 +28,23 @@ def safe_name(text, limit=180):
     return name.strip()
 
 
+def _link(src, dest):
+    try:
+        os.link(src, dest)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        # The service sees staging and music as different disks: copy next to dest first.
+        part = dest.with_name(f".{os.getpid()}.part")
+        try:
+            shutil.copyfile(src, part)
+            with open(part, "rb") as f:
+                os.fsync(f.fileno())
+            os.link(part, dest)
+        finally:
+            part.unlink(missing_ok=True)
+
+
 def place(src, folder, title, vid, before=lambda dest: None):
     """Move src into folder without ever replacing an existing file. Returns the new path.
 
@@ -39,7 +58,7 @@ def place(src, folder, title, vid, before=lambda dest: None):
             continue
         before(dest)
         try:
-            os.link(src, dest)  # atomic, and fails if dest exists
+            _link(src, dest)  # atomic, and fails if dest exists
         except FileExistsError:
             continue
         break
