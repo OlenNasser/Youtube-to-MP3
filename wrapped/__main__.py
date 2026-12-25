@@ -14,7 +14,12 @@ def main(argv=None):
     one.add_argument("year", type=int)
     one.add_argument("--out", help="output file (default: the reports folder)")
     one.add_argument("--no-genres", action="store_true", help="do not ask MusicBrainz")
+    one.add_argument("--web", action="store_true", help="for publishing as a private page on claude.ai")
     commands.add_parser("auto", help="build the year's page from 1 December")
+    skip = commands.add_parser("ignore", help="leave out one song between two times, such as a loop left running")
+    skip.add_argument("first", help='for example "2027-03-01 22:00"')
+    skip.add_argument("last")
+    skip.add_argument("title")
     args = parser.parse_args(argv)
     where = paths.from_env()
     try:
@@ -26,7 +31,9 @@ def main(argv=None):
             if result["added"] or result["updated"]:
                 print(f"added {result['added']}, updated {result['updated']}")
         elif args.command == "report":
-            print(report.build(where, args.year, args.out, not args.no_genres))
+            print(report.build(where, args.year, args.out, not args.no_genres, args.web))
+        elif args.command == "ignore":
+            print(f"{report.ignore(where, args.first, args.last, args.title)} plays are now left out in total")
         else:
             built = auto.run(where, time.time())
             if built:

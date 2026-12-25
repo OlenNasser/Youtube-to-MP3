@@ -138,9 +138,28 @@
     picture.onload = () => draw(picture);
     picture.src = data.image;
   }
+  let downloads = null;   // only on claude.ai, where ordinary downloads are blocked
+  if (window.claude?.use) window.claude.use('downloads').then(d => { downloads = d; }, () => {});
+  function showPicture(blob) {   // the picture itself, to hold and save
+    const image = new Image();
+    image.className = 'saved';
+    image.alt = canvas.getAttribute('aria-label');
+    image.onload = () => {
+      canvas.replaceWith(image);
+      document.getElementById('save').textContent = 'Hold the picture to save';
+      fit();
+    };
+    image.src = URL.createObjectURL(blob);
+  }
   document.getElementById('save').addEventListener('click', () => {
+    if (!canvas.isConnected) return;
     canvas.toBlob(async blob => {
       const name = `liner-notes-${data.year}.png`;
+      if (downloads) {
+        try { await downloads.save({filename: name, data: blob}); } catch (ignored) { showPicture(blob); }
+        return;
+      }
+      if (window.self !== window.top) return showPicture(blob);
       const file = new File([blob], name, {type: 'image/png'});
       if (navigator.canShare && navigator.canShare({files: [file]}) && matchMedia('(pointer: coarse)').matches) {
         try { await navigator.share({files: [file]}); } catch (ignored) { /* share sheet closed */ }

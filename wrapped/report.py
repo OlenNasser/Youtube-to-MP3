@@ -1,11 +1,11 @@
 """Read history.db and write the HTML page for one year."""
 import os
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 
-from . import art, genres, history, render, source, stats
+from . import art, genres, history, names, render, source, stats
 
 
 class NoData(Exception):
@@ -22,10 +22,42 @@ def load(db, year):
     for (day,) in days:
         if day:
             snapshots[day] = [dict(r) for r in db.execute("SELECT * FROM snapshots WHERE day=?", (day,))]
-    return rows, dict(snapshots)
+    return leave_out(db, rows, dict(snapshots))
 
 
-def build(paths, year, out=None, lookup_genres=True):
+def leave_out(db, rows, snapshots):
+    """Drop the plays marked with `ignore`, also from Jellyfin's lifetime counts. Nothing is deleted."""
+    marks = [(r["first"], r["last"], names.fold(r["title"])) for r in db.execute("SELECT * FROM ignored")]
+    if not marks:
+        return rows, snapshots
+
+    def key(row):
+        return names.song_key(*names.resolve(row["artist"], row["album_artist"], row["title"], row["path"]))
+    keep, dropped = [], []
+    for row in rows:
+        hit = any(a <= row["started"] <= b and key(row)[1] == title for a, b, title in marks)
+        (dropped if hit else keep).append(row)
+    for day, songs in snapshots.items():
+        # Jellyfin counts a play about when it ends, so only finished days can be compared.
+        extra = Counter(key(r) for r in dropped if r["started"][:10] < day)
+        for song in sorted(songs, key=lambda s: -(s["plays"] or 0)):
+            take = min(extra[key(song)], song["plays"] or 0) if extra else 0
+            if take:
+                song["plays"] -= take
+                extra[key(song)] -= take
+    return keep, snapshots
+
+
+def ignore(paths, first, last, title):
+    """Mark every play of one song between two times. Returns how many plays that is."""
+    first, last = first.replace("T", " "), last.replace("T", " ")
+    with closing(history.connect(paths.history)) as db:
+        db.execute("INSERT OR IGNORE INTO ignored VALUES (?,?,?)", (first, last, title))
+        rows = [dict(r) for r in db.execute("SELECT * FROM plays")]
+        return len(rows) - len(leave_out(db, rows, {})[0])
+
+
+def build(paths, year, out=None, lookup_genres=True, web=False):
     """Returns the path written."""
     if not paths.history.is_file():
         raise NoData("no history yet: run `collect` first")
@@ -41,7 +73,7 @@ def build(paths, year, out=None, lookup_genres=True):
         covers = art.Covers(library, paths.metadata)
         found = genres.breakdown(db, computed["artist_counts"]) if lookup_genres else None
         gaps = [g for g in history.get_meta(db, "gaps", "").split(",") if g]
-        html = render.page(computed, covers, found, gaps, history.get_meta(db, "library_since"))
+        html = render.page(computed, covers, found, gaps, history.get_meta(db, "library_since"), web)
 
     out = Path(out) if out else paths.reports / f"{year}.html"
     out.parent.mkdir(parents=True, exist_ok=True)

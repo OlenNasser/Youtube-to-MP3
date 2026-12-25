@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS snapshots (
     day TEXT NOT NULL, song_key TEXT NOT NULL, title TEXT, artist TEXT, album_artist TEXT,
     album TEXT, path TEXT, plays INTEGER, favorite INTEGER, last_played TEXT,
     PRIMARY KEY (day, song_key));
+CREATE TABLE IF NOT EXISTS ignored (
+    first TEXT NOT NULL, last TEXT NOT NULL, title TEXT NOT NULL, PRIMARY KEY (first, last, title));
 CREATE TABLE IF NOT EXISTS genres (artist TEXT PRIMARY KEY, genres TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """

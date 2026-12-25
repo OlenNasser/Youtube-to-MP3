@@ -37,7 +37,8 @@ must be public or unlisted. You can empty it whenever you like; nothing is delet
 `wrapped/` makes a yearly recap from what was played on Jellyfin. Every sync saves new plays in
 `~/.local/state/jellysync/wrapped/history.db`, because Jellyfin's Playback Reporting plugin only
 keeps about three months. From 1 December the page is rebuilt daily as `wrapped/reports/YEAR.html`
-in the same folder. To build one by hand: `wrapped/run.sh report 2026`. The history stays on this
+in the same folder. To build one by hand: `wrapped/run.sh report 2026`. To leave out a loop that was
+left running: `wrapped/run.sh ignore "2027-03-01 22:00" "2027-03-02 12:30" "Song title"`. The history stays on this
 PC; only artist names are sent out, to MusicBrainz, to look up genres.
 
 ## Installing

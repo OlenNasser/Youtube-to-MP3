@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from wrapped import auto, genres, history, names, stats
+from wrapped import auto, genres, history, names, report, stats
 from wrapped.paths import Paths
 
 
@@ -16,6 +16,57 @@ def row(started, title="Alpha", artist="Nobody", duration=100, length=200, album
 
 def snapshot(title, plays, artist="Nobody"):
     return {"title": title, "artist": artist, "album_artist": artist, "path": "", "plays": plays}
+
+
+class IgnoreTest(unittest.TestCase):
+    def test_a_loop_is_left_out_everywhere_but_not_deleted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            paths = Paths(state=Path(folder))
+            db = history.connect(paths.history)
+            self.addCleanup(db.close)
+            times = ["2026-10-10 09:00:00", "2026-10-11 23:00:00", "2026-10-12 03:00:00", "2026-10-13 09:00:00"]
+            for title in ("Loop", "Other"):
+                for t in times:
+                    db.execute("INSERT INTO plays (started,user_id,item_id,duration,title,artist,resolved)"
+                               " VALUES (?,'u',?,100,?,'A',1)", (t, title, title))
+                db.execute("INSERT INTO snapshots (day,song_key,title,artist,plays) VALUES ('2026-10-20',?,?,'A',9)",
+                           (title, title))
+            self.assertEqual(report.ignore(paths, "2026-10-11 20:00", "2026-10-12 12:00", "loop"), 2)
+            rows, snapshots = report.load(db, 2026)
+            self.assertEqual([r["started"] for r in rows if r["title"] == "Loop"], [times[0], times[3]])
+            self.assertEqual(sum(r["title"] == "Other" for r in rows), 4)
+            self.assertEqual({s["title"]: s["plays"] for s in snapshots["2026-10-20"]}, {"Loop": 7, "Other": 9})
+            self.assertEqual(db.execute("SELECT count(*) FROM plays").fetchone()[0], 8)
+
+
+class AutoTest(unittest.TestCase):
+    def test_builds_by_itself_every_december_and_once_more_in_january(self):
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            paths = Paths(jellyfin=Path(folder) / "none", state=Path(folder))
+            db = history.connect(paths.history)
+            self.addCleanup(db.close)
+            at = lambda *when: datetime(*when).timestamp()
+            for year in (2027, 2028):
+                for day in range(1, 29):
+                    for title in "ABC":
+                        db.execute("INSERT INTO plays (started,user_id,item_id,duration,title,artist,resolved)"
+                                   " VALUES (?,'u',?,100,?,'X',1)", (f"{year}-06-{day:02} 10:00:00", title, title))
+
+            def run(*when):
+                built = auto.run(paths, at(*when), lookup_genres=False)
+                if built:
+                    os.utime(built, (at(*when), at(*when)))
+                return built and built.name
+            for year in (2027, 2028):
+                self.assertIsNone(run(year, 11, 30, 23))
+                self.assertEqual(run(year, 12, 1, 0, 5), f"{year}.html")
+                self.assertIsNone(run(year, 12, 1, 0, 15), "not every ten minutes")
+                self.assertEqual(run(year, 12, 31, 12), f"{year}.html")
+                self.assertEqual(run(year + 1, 1, 1, 0, 5), f"{year}.html", "with the last hours of December")
+                self.assertIsNone(run(year + 1, 1, 1, 0, 15))
+                self.assertIsNone(run(year + 1, 1, 20))
+                self.assertIsNone(run(year + 1, 7, 1))
 
 
 class StatsTest(unittest.TestCase):

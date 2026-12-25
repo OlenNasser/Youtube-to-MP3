@@ -303,7 +303,14 @@ def card_data(s, covers, slides):
             "persona": persona, "period": coverage(s)[0]}
 
 
-def page(s, covers, genres=None, gaps=(), library_since=None):
+POLICY = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+"""
+ABOUT = """<meta name="claude:search" content="A yearly music recap in the style of a phone story: full-screen, colourful slides with top songs, artists, albums, minutes listened and listening habits. Tap to move on, tap the left side to go back, and save the summary card at the end.">"""
+
+
+def page(s, covers, genres=None, gaps=(), library_since=None, web=False):
+    """web: for a claude.ai page, which brings its own content policy."""
+    policy, about = ("", ABOUT) if web else (POLICY, "")
     slides = build_slides(s, covers, genres, gaps, library_since)
     sections = "".join(
         f'<section class="slide t-{theme}" data-name="{name}" data-ms="{ms}" '
@@ -315,8 +322,7 @@ def page(s, covers, genres=None, gaps=(), library_since=None):
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>Liner Notes {s['year']}</title><style>{css}</style></head>
+{policy}<title>Liner Notes {s['year']}</title>{about}<style>{css}</style></head>
 <body><main id="stage"><div id="bars" aria-hidden="true"></div>{sections}
 <div id="paused" aria-hidden="true">paused</div></main>
 <script type="application/json" id="data">{data}</script><script>{js}</script></body></html>
