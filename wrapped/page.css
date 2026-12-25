@@ -108,5 +108,6 @@ button:focus-visible{outline:3px solid var(--pop);outline-offset:3px}
 .active .meter i{animation:widen .8s .5s both}
 .active .disc.spin{animation:rise .6s both,spin 6s linear infinite}
 .held *{animation-play-state:paused!important}
+.film .actions{display:none}
 .still *{animation:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}

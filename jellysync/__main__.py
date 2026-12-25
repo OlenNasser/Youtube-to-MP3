@@ -45,8 +45,9 @@ def _history(cfg, store):
     """Save listening history before Jellyfin's plugin drops it, and build the yearly recap."""
     if not (cfg.history and cfg.jellyfin_db):
         return
-    for part, command, limit in (("history", "collect", 120), ("recap", "auto", 300)):
-        r = run([WRAPPED, command], timeout=limit)
+    recap = ["auto", *(["--video", cfg.recap_dir] if cfg.recap_dir else [])]
+    for part, command, limit in (("history", ["collect"], 120), ("recap", recap, 900)):
+        r = run([WRAPPED, *command], timeout=limit)
         if r.ok:
             store.ok(part)
         else:

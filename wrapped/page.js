@@ -4,9 +4,11 @@
   const bars = document.getElementById('bars');
   const params = new URLSearchParams(location.hash.slice(1).replace('#', ''));
   const still = params.has('still');
+  const film = params.has('film');   // film.py asks for one exact moment at a time
   const calm = still || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const data = JSON.parse(document.getElementById('data').textContent);
   if (still) stage.classList.add('still');
+  if (film) stage.classList.add('film');
   slides.forEach(() => bars.append(document.createElement('i')));
 
   let index = 0, elapsed = 0, last = null, held = false, keyPaused = false;
@@ -21,14 +23,17 @@
     slides[index].style.paddingTop = '24px';
   }
 
+  const eased = (target, ms) =>
+    Math.round(target * (1 - (1 - Math.min(Math.max((ms - 250) / 1300, 0), 1)) ** 3)).toLocaleString('en-US');
+
   function countUp(slide) {
+    if (film) return;
     slide.querySelectorAll('[data-count]').forEach(el => {
       const target = +el.dataset.count, start = performance.now();
       if (calm) { el.textContent = target.toLocaleString('en-US'); return; }
       const step = now => {
-        const t = Math.min(Math.max((now - start - 250) / 1300, 0), 1);
-        el.textContent = Math.round(target * (1 - (1 - t) ** 3)).toLocaleString('en-US');
-        if (t < 1 && slide.classList.contains('active')) requestAnimationFrame(step);
+        el.textContent = eased(target, now - start);
+        if (now - start < 1550 && slide.classList.contains('active')) requestAnimationFrame(step);
       };
       requestAnimationFrame(step);
     });
@@ -175,5 +180,16 @@
 
   const wanted = parseInt(params.get('slide'), 10);
   show(Number.isNaN(wanted) ? 0 : wanted - 1);
-  requestAnimationFrame(tick);
+  if (!film) requestAnimationFrame(tick);
+  else window.film = {
+    // people cannot tap a video on, so it moves a little faster than the page
+    lengths: slides.map(s => Math.round((+s.dataset.ms || 10000) * 0.7)),
+    show,
+    spins: () => document.getAnimations().some(a => a.effect.getComputedTiming().iterations === Infinity),
+    at(ms) {
+      document.getAnimations().forEach(a => { a.pause(); a.currentTime = ms; });
+      slides[index].querySelectorAll('[data-count]').forEach(el => { el.textContent = eased(+el.dataset.count, ms); });
+      bars.children[index].style.setProperty('--p', Math.min(ms / window.film.lengths[index], 1));
+    },
+  };
 })();

@@ -44,6 +44,7 @@ class Config:
     notify_command: list = field(default_factory=list)
     lyrics: bool = True
     history: bool = True
+    recap_dir: Path = None
     beet: str = "/usr/bin/beet"
     artist_folders: dict = field(default_factory=dict)
 
@@ -94,7 +95,9 @@ def load(path=None):
     _take(raw, "config", ("paths", "playlist"), ("mirror", "options", "artist_folders"))
     paths = _take(raw["paths"], "[paths]", ("music", "staging", "state"), ("jellyfin_db",))
     opts = _take(raw.get("options", {}), "[options]", (),
-                 ("min_free_gb", "beets_match_threshold", "notify_command", "beet", "lyrics", "history"))
+                 ("min_free_gb", "beets_match_threshold", "notify_command", "beet", "lyrics", "history", "recap_dir"))
+    if "recap_dir" in opts:
+        opts["recap_dir"] = _path(opts["recap_dir"], "options.recap_dir")
     music = _path(paths["music"], "paths.music")
 
     playlists = []

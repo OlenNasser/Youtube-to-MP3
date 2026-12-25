@@ -1,10 +1,13 @@
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
-from wrapped import auto, genres, history, names, report, stats
+from wrapped import auto, film, genres, history, names, report, stats
 from wrapped.paths import Paths
 
 
@@ -67,6 +70,56 @@ class AutoTest(unittest.TestCase):
                 self.assertIsNone(run(year + 1, 1, 1, 0, 15))
                 self.assertIsNone(run(year + 1, 1, 20))
                 self.assertIsNone(run(year + 1, 7, 1))
+
+
+    def test_video_is_made_yearly_and_refreshed_weekly(self):
+        import os
+        with tempfile.TemporaryDirectory() as folder:
+            paths, out = Paths(jellyfin=Path(folder) / "none", state=Path(folder)), Path(folder) / "videos"
+            db = history.connect(paths.history)
+            self.addCleanup(db.close)
+            db.execute("INSERT INTO plays (started,user_id,item_id,duration,title,artist,resolved)"
+                       " VALUES ('2027-06-01 10:00:00','u','a',100,'A','X',1)")
+
+            def make(page, songs, target, title):
+                target.parent.mkdir(exist_ok=True)
+                target.write_text(title)
+                return target
+
+            def run(*when):
+                now = datetime(*when).timestamp()
+                with mock.patch.object(auto.film, "make", make):
+                    built = auto.run_video(paths, now, out, lookup_genres=False)
+                if built:
+                    os.utime(built, (now, now))
+                return built and built.name
+            self.assertIsNone(run(2027, 11, 30))
+            self.assertEqual(run(2027, 12, 1), "Wrapped 2027.mp4")
+            self.assertIsNone(run(2027, 12, 7))
+            self.assertEqual(run(2027, 12, 8), "Wrapped 2027.mp4")
+            self.assertIsNone(run(2027, 12, 14))
+            self.assertEqual(run(2028, 1, 1), "Wrapped 2027.mp4")
+            self.assertIsNone(run(2028, 1, 9))
+
+
+@unittest.skipUnless(shutil.which("google-chrome") and shutil.which("ffmpeg"), "needs Chrome and ffmpeg")
+class FilmTest(unittest.TestCase):
+    def test_a_real_short_video(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "page.html"
+            page.write_text("<!doctype html><body style='background:red'><script>window.film={lengths:[300,200],"
+                            "show(){},at(){},spins:()=>false}</script>")
+            out = film.make(page, ["/gone.m4a"], Path(folder) / "new folder" / "Wrapped 2027.mp4", "Wrapped 2027")
+            self.assertEqual({p.name for p in out.parent.iterdir()}, {"Wrapped 2027.mp4", "Wrapped 2027.jpg"})
+            facts = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=width,height:format=duration",
+                                    "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.split()
+            self.assertEqual(facts[0], "1080,1920")
+            self.assertAlmostEqual(float(facts[1]), 0.5, delta=0.05)
+
+    def test_missing_chrome_is_explained(self):
+        with mock.patch.object(film, "CHROMES", ("no-such-browser",)), tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(film.FilmError, "not installed"):
+                film.make(Path(folder) / "p.html", [], Path(folder) / "v.mp4", "x")
 
 
 class StatsTest(unittest.TestCase):

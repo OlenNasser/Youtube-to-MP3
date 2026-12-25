@@ -25,6 +25,14 @@ def load(db, year):
     return leave_out(db, rows, dict(snapshots))
 
 
+def top_songs(paths, year):
+    """The files of the year's top songs that still exist, best first."""
+    with closing(history.connect(paths.history)) as db:
+        computed = stats.compute(year, *load(db, year))
+    found = [next((p for p in song["paths"] if os.path.isfile(p)), None) for song in (computed or {"songs": []})["songs"]]
+    return [p for p in found if p]
+
+
 def leave_out(db, rows, snapshots):
     """Drop the plays marked with `ignore`, also from Jellyfin's lifetime counts. Nothing is deleted."""
     marks = [(r["first"], r["last"], names.fold(r["title"])) for r in db.execute("SELECT * FROM ignored")]
