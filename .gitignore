@@ -2,8 +2,6 @@ config.toml
 __pycache__/
 build/
 dist/
-# Private parts of the archive (server address); kept on disk only
-archive/*/system/
-archive/*/full-git-history.bundle
-archive/*/*/build/
-archive/*/*/dist/
+# Private, kept on disk only: the original programs and playlist lists
+archive/
+deploy/missing-songs.txt

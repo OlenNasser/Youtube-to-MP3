@@ -81,4 +81,5 @@ them in `deploy/` if yours differ.
 `store` (SQLite), `albums` (with `ytmusic_helper`), `singles`, `lyrics`, `mirror`, `runtime` (yt-dlp updates), `health`, `config`, `proc`.
 `deploy/` services. `tests/` run with `python3 -m unittest discover tests`.
 
-`archive/` holds the original programs by Olen Nasser, exactly as they were on 2026-12-24.
+`main.py` is the original program by Olen Nasser. The setup jellysync replaced is kept privately, outside this
+repository; `deploy/rollback.sh` needs it.

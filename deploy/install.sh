@@ -13,7 +13,8 @@ systemd-analyze verify "$here"/jellysync*.service "$here"/jellysync*.timer
 undo() { echo "Something failed. Going back to the old service."; "$here/rollback.sh"; }
 trap undo ERR
 systemctl disable --now $old
-mapfile -t missing < "$here/missing-songs.txt"
+missing=()  # optional: ids of songs on the playlists that were never downloaded, one per line
+[ ! -f "$here/missing-songs.txt" ] || mapfile -t missing < "$here/missing-songs.txt"
 as_owner "$app" adopt --missing "${missing[@]}"
 install -m 644 "$here"/jellysync*.service "$here"/jellysync*.timer /etc/systemd/system/
 systemctl daemon-reload
