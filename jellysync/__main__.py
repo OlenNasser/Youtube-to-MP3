@@ -107,6 +107,10 @@ def cmd_retry(cfg, store, args):
     return 0
 
 
+def cmd_test_notice(cfg, store, args):
+    return 0 if health.test(cfg, log) else 1
+
+
 def cmd_get(cfg, store, args):
     """One-off download, like the original program."""
     url, video, to = args.url, args.video, args.to
@@ -233,6 +237,7 @@ def main(argv=None):
     add("sync", cmd_sync, "fetch new playlist songs now")
     add("mirror", cmd_mirror, "copy the music folder to the second server now")
     add("retry", cmd_retry, "try failed songs again on the next sync")
+    add("test-notice", cmd_test_notice, "send a trial message to the desktop and Discord")
     g = add("get", cmd_get, "download one video or playlist (asks if no URL is given)")
     g.add_argument("url", nargs="?")
     g.add_argument("--video", action="store_true", help="keep the picture, not just the sound")

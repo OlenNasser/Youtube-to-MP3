@@ -639,6 +639,63 @@ class HealthTests(Base):
         self.assertEqual(len(lines), 2)
         self.assertIn("working again", lines[1])
 
+    def report(self, answers):
+        """Run report() once per answer of a make-believe Discord; returns the messages it accepted."""
+        self.cfg.discord_webhook = "https://discord.com/api/webhooks/1/SECRET"
+        got = []
+        for answer in answers:
+            def urlopen(request, timeout):
+                if answer:
+                    raise answer
+                got.append(json.loads(request.data)["content"])
+                return mock.MagicMock()
+            with mock.patch.object(health.urllib.request, "urlopen", urlopen):
+                health.report(self.cfg, self.store, self.logs.append)
+        self.assertNotIn("SECRET", "".join(self.logs))
+        return got
+
+    def test_discord_gets_the_error_once_and_the_recovery(self):
+        self.store.bad("songs", "disk on fire")
+        got = self.report([None, None, None])
+        self.assertEqual(len(got), 1)
+        self.assertIn("disk on fire", got[0])
+        self.store.ok("songs")
+        got = self.report([None, None])
+        self.assertEqual(len(got), 1)
+        self.assertIn("working again", got[0])
+
+    def test_a_failing_channel_does_not_repeat_the_other(self):
+        self.cfg.notify_command = ["sh", "-c", f'echo "$0" >> {self.tmp}/notices']
+        self.store.bad("songs", "disk on fire")
+        down = health.urllib.error.URLError("no route")
+        gone = health.urllib.error.HTTPError("https://discord.com/api/webhooks/1/SECRET", 404, "x", {}, None)
+        self.assertEqual(len(self.report([down, gone, TimeoutError("slow"), None, None])), 1, "arrives once it can")
+        self.assertEqual(len((self.tmp / "notices").read_text().splitlines()), 1)
+        self.cfg.notify_command = ["false"]  # nobody is logged in
+        self.store.ok("songs")
+        self.assertEqual(len(self.report([None, None, None])), 1)
+
+    def test_long_errors_fit_and_cannot_break_out(self):
+        self.store.bad("songs", "```@everyone " + "x" * 5000)
+        got = self.report([None])[0]
+        self.assertLess(len(got), 2000)
+        self.assertEqual(got.count("```"), 2)
+
+    def test_webhook_must_be_discords_and_is_never_shown(self):
+        good = "https://discordapp.com/api/webhooks/123/ab_C-d"
+        p = self.tmp / "c.toml"
+        for url in (good, "https://example.com/api/webhooks/123/SECRET", "SECRET"):
+            p.write_text(f'[paths]\nmusic="/m"\nstaging="/s"\nstate="/t"\n[options]\ndiscord_webhook="{url}"\n'
+                         '[[playlist]]\nname="A"\nurl="https://x/?list=PL1"\nmode="beets"\n')
+            if url == good:
+                cfg = config.load(p)
+                self.assertEqual(cfg.discord_webhook, url)
+                self.assertNotIn("ab_C-d", repr(cfg))
+            else:
+                with self.assertRaises(config.ConfigError) as e:
+                    config.load(p)
+                self.assertNotIn("SECRET", str(e.exception))
+
 
     def test_removed_parts_cannot_raise_alarms(self):
         self.store.bad("mirror", "timed out")

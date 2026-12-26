@@ -36,7 +36,7 @@ class Store:
                 PRIMARY KEY (playlist, video_id));
             CREATE TABLE IF NOT EXISTS health (
                 part TEXT PRIMARY KEY, last_ok REAL, failing_since REAL,
-                last_error TEXT, notified REAL);
+                last_error TEXT);
             CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS lyrics (path TEXT PRIMARY KEY, found INT, tries INT, next_try REAL);
             CREATE TABLE IF NOT EXISTS albums (id TEXT PRIMARY KEY, info TEXT NOT NULL, added REAL NOT NULL);
@@ -155,9 +155,6 @@ class Store:
         for h in self.health():
             if h["part"] not in parts:
                 self.db.execute("DELETE FROM health WHERE part=?", (h["part"],))
-
-    def set_notified(self, part, when):
-        self.db.execute("UPDATE health SET notified=? WHERE part=?", (when, part))
 
     # --- meta -----------------------------------------------------------------
 

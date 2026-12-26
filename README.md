@@ -13,6 +13,7 @@ each file really plays, tags it, and files it in the folders Jellyfin already wa
 | `./jellysync.sh get` | Download one video or playlist (asks for the details) |
 | `./jellysync.sh get URL --video --to ~/Videos` | The same, without questions |
 | `./jellysync.sh album LINK` | Download a whole album, from a link to it or to any song on it |
+| `./jellysync.sh test-notice` | Send a trial message to the desktop and Discord |
 | `./jellysync.sh retry` | Try failed songs again on the next pass |
 | `./jellysync.sh update --rollback` | Go back to the previous yt-dlp |
 
@@ -68,6 +69,8 @@ them in `deploy/` if yours differ.
 - **The mirror (optional, off here) cannot wipe the server.** It refuses if the local library looks emptied or
   if more than `max_delete` files would go.
 - **It speaks up.** A lasting problem gives a desktop notice, and one more when it is fixed.
+  With `discord_webhook` set, both also go to a Discord channel. If one of the two cannot be reached, only
+  that one is tried again.
 - **One copy per recording.** When an album contains a song you had as a single, the single is
   moved to `beets/.replaced-singles`, unless it is a favourite or in a Jellyfin playlist. A new
   single is skipped if an album already has it. Titles, length and audio must all match.

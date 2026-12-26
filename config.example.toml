@@ -13,6 +13,7 @@ lyrics = true                  # look for lyrics Jellyfin did not find (needs je
 # recap_dir = "/mnt/jellyfin/beets/wrapped"  # yearly recap video; link this folder into a Jellyfin video library
 history = true                 # keep listening history for the yearly recap (needs jellyfin_db)
 notify_command = ["notify-send", "-a", "jellysync", "Jellyfin music sync"]  # message is added at the end
+# discord_webhook = "https://discord.com/api/webhooks/..."  # same messages to a Discord channel; keep it secret
 
 [[playlist]]
 name = "Main"

@@ -42,6 +42,7 @@ class Config:
     beets_match_threshold: float = 0.15
     jellyfin_db: Path = None
     notify_command: list = field(default_factory=list)
+    discord_webhook: str = field(default="", repr=False)  # secret
     lyrics: bool = True
     history: bool = True
     recap_dir: Path = None
@@ -95,9 +96,13 @@ def load(path=None):
     _take(raw, "config", ("paths", "playlist"), ("mirror", "options", "artist_folders"))
     paths = _take(raw["paths"], "[paths]", ("music", "staging", "state"), ("jellyfin_db",))
     opts = _take(raw.get("options", {}), "[options]", (),
-                 ("min_free_gb", "beets_match_threshold", "notify_command", "beet", "lyrics", "history", "recap_dir"))
+                 ("min_free_gb", "beets_match_threshold", "notify_command", "discord_webhook", "beet", "lyrics", "history",
+                  "recap_dir"))
     if "recap_dir" in opts:
         opts["recap_dir"] = _path(opts["recap_dir"], "options.recap_dir")
+    if not re.fullmatch(r"(https://(\w+\.)?discord(app)?\.com/api/webhooks/\d+/[\w-]+)?",
+                        str(opts.get("discord_webhook", ""))):
+        raise ConfigError("options.discord_webhook: not a Discord webhook address")  # without showing it
     music = _path(paths["music"], "paths.music")
 
     playlists = []
