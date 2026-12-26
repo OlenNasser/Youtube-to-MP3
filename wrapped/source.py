@@ -1,9 +1,9 @@
 """Read-only access to the Playback Reporting and Jellyfin library databases."""
 import sqlite3
 import uuid
-from contextlib import closing
 from pathlib import Path
-from urllib.parse import quote
+
+from jellysync import jellyfin
 
 
 class SourceError(Exception):
@@ -25,9 +25,7 @@ def _read(path, wanted):
     if not path.is_file():
         raise SourceError(f"missing database: {path}")
     try:
-        uri = f"file:{quote(str(path.resolve()))}?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True, timeout=10, isolation_level=None)) as db:
-            db.execute("BEGIN")
+        with jellyfin.reading(path) as db:
             out = []
             for table, columns, where in wanted:
                 have = {r[1].lower() for r in db.execute(f"PRAGMA table_info({table})")}
@@ -37,7 +35,7 @@ def _read(path, wanted):
                         f"{path.name}: table {table} has changed shape; missing {', '.join(missing)}")
                 out.append(db.execute(f"SELECT {','.join(columns)} FROM {table} {where}").fetchall())
             return out
-    except sqlite3.Error as error:
+    except (sqlite3.Error, OSError) as error:
         raise SourceError(f"cannot read {path}: {error}") from error
 
 
@@ -70,8 +68,8 @@ class Library:
     def lifetime(self):
         """(user, [song counts]) for the user who plays most.
 
-        Jellyfin keeps every song's count twice, under the item's GUID and under its
-        UserDataKey, so the two are combined with max(), never added.
+        A song's count can be there twice, under the item's GUID and under its UserDataKey,
+        so the two are combined with max(), never added.
         """
         totals = {}
         for row in self.userdata:
@@ -79,11 +77,14 @@ class Library:
         if not totals:
             return None, []
         user = max(totals, key=totals.get)
-        rows = {r["key"]: r for r in self.userdata if r["userId"] == user}
+        rows = {}
+        for row in self.userdata:
+            if row["userId"] == user:
+                rows.setdefault(row["key"], []).append(row)
         songs = {}
         for item in self.items.values():
             key = item["UserDataKey"] or item["id"]
-            found = [rows[k] for k in (str(uuid.UUID(hex=item["id"])), key) if k in rows]
+            found = [r for k in (str(uuid.UUID(hex=item["id"])), key) for r in rows.get(k, [])]
             if not found:
                 continue
             count = max(r["playCount"] or 0 for r in found)
@@ -103,7 +104,25 @@ class Library:
         return user, list(songs.values())
 
 
-def read_library(path, items_table="TypedBaseItems", user_table="UserDatas"):
+def read_library(path):
+    """Jellyfin's current library, in the shape the older copies have."""
+    where = "WHERE Type LIKE 'MediaBrowser.Controller.Entities.Audio.%'"
+    items, images, users = _read(path, [
+        ("BaseItems", ("Id", *ITEM_COLUMNS[1:9], "DateCreated"), where),
+        ("BaseItemImageInfos", ("ItemId", "Path"), "WHERE ImageType=0"),
+        ("UserData", ("ItemId", "CustomDataKey", "UserId", "PlayCount", "LastPlayedDate", "IsFavorite"), "")])
+    keys, userdata = {}, []
+    for item, key, *rest in users:
+        userdata.append((key, *rest))
+        if item != jellyfin.PARKED:
+            keys[item] = key
+            userdata.append((item.lower(), *rest))
+    images = {item: f"{file}*0*Primary" for item, file in images}
+    return Library([(uuid.UUID(row[0]).bytes_le, *row[1:9], keys.get(row[0]), images.get(row[0]), row[9])
+                    for row in items], userdata)
+
+
+def read_old_library(path):
+    """A copy made from Jellyfin 10.10's library.db, kept in the seed folder."""
     where = "WHERE type LIKE 'MediaBrowser.Controller.Entities.Audio.%'"
-    items, userdata = _read(path, [(items_table, ITEM_COLUMNS, where), (user_table, USER_COLUMNS, "")])
-    return Library(items, userdata)
+    return Library(*_read(path, [("items", ITEM_COLUMNS, where), ("userdatas", USER_COLUMNS, "")]))

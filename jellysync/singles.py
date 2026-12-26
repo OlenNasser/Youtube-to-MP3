@@ -12,9 +12,9 @@ import re
 import shutil
 import sqlite3
 import time
-import uuid
 from pathlib import Path
 
+from . import jellyfin
 from .albums import PREFIX, key
 from .proc import run
 from .youtube import NOISE
@@ -122,16 +122,9 @@ def _wanted_in_jellyfin(cfg, path):
     if not cfg.jellyfin_db:
         return "Jellyfin's favourites cannot be checked"
     try:
-        db = sqlite3.connect(f"file:{cfg.jellyfin_db}?mode=ro", uri=True, timeout=10)
-        try:
-            row = db.execute("SELECT guid, UserDataKey FROM TypedBaseItems WHERE Path=?", (str(path),)).fetchone()
-            if not row:
-                return "Jellyfin does not know it yet"
-            if db.execute("SELECT 1 FROM UserDatas WHERE isFavorite=1 AND key IN (?,?)",
-                          (str(uuid.UUID(bytes_le=row[0])), row[1])).fetchone():
-                return "it is a favourite"
-        finally:
-            db.close()
+        reason = jellyfin.wanted(cfg.jellyfin_db, path)
+        if reason:
+            return reason
         folder = cfg.jellyfin_db.parent / "playlists"
         for f in [f for d in os.scandir(folder) if d.is_dir() for f in Path(d.path).glob("*.xml")]:
             if str(path) in html.unescape(f.read_text("utf-8")):

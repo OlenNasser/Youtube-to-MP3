@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import albums, config, engine, health, lyrics, mirror, runtime
+from . import albums, config, engine, health, jellyfin, lyrics, mirror, runtime
 from .library import Beets, LibraryError, place
 from .proc import run
 from .store import Store
@@ -219,12 +219,8 @@ def _not_in_jellyfin(cfg, store):
         return []
     paths = [r["path"] for r in store.db.execute("SELECT path FROM tracks WHERE state='done' AND path IS NOT NULL")]
     try:
-        db = sqlite3.connect(f"file:{cfg.jellyfin_db}?mode=ro", uri=True, timeout=5)
-        try:
-            return [p for p in paths if not db.execute("SELECT 1 FROM TypedBaseItems WHERE Path=?", (p,)).fetchone()]
-        finally:
-            db.close()
-    except sqlite3.Error:
+        return jellyfin.unknown(cfg.jellyfin_db, paths)
+    except (sqlite3.Error, OSError):
         return []
 
 

@@ -5,6 +5,7 @@ Uses temporary folders only: never the real library, beets database, or network.
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from jellysync import albums, config, engine, health, library, lyrics, mirror, proc, runtime, singles, store, youtube  # noqa: E402
+from jellysync import albums, config, engine, health, jellyfin, library, lyrics, mirror, proc, runtime, singles, store, youtube  # noqa: E402
 from jellysync import __main__ as cli  # noqa: E402
 from jellysync.youtube import Blocked, Song, Unavailable, YouTubeError  # noqa: E402
 
@@ -318,7 +319,6 @@ class AlbumTests(Base):
             self.assertNotEqual(albums.key(a), albums.key(b))
 
     def test_old_database_is_upgraded(self):
-        import sqlite3
         p = self.tmp / "old.db"
         db = sqlite3.connect(p)
         db.executescript("""CREATE TABLE tracks (playlist TEXT NOT NULL, video_id TEXT NOT NULL, title TEXT,
@@ -363,7 +363,6 @@ class SinglesTests(Base):
     """Real audio and fingerprints, with a small stand-in for Jellyfin's database."""
 
     def setUp(self):
-        import sqlite3
         super().setUp()
         self.album = self.cfg.music_dir / "Artist" / "Album"
         self.loose = self.cfg.music_dir / "Non-Album" / "Artist"
@@ -378,13 +377,14 @@ class SinglesTests(Base):
         self.store.add("album:X", [(A, "Song")], extra={"artist": "Artist", "album_artist": "Artist"})
         self.store.finish("album:X", A, "done", self.album / "Song.m4a")
         self.store.put_album("X", {"title": "Album", "artist": "Artist", "cover": None, "folder": str(self.album)})
-        self.cfg.jellyfin_db = self.tmp / "jf" / "library.db"
+        self.cfg.jellyfin_db = self.tmp / "jf" / "jellyfin.db"
         (self.tmp / "jf" / "playlists" / "Mine").mkdir(parents=True)
         self.jf = sqlite3.connect(self.cfg.jellyfin_db, isolation_level=None)
         self.addCleanup(self.jf.close)
-        self.jf.execute("CREATE TABLE TypedBaseItems (guid BLOB, Path TEXT, UserDataKey TEXT)")
-        self.jf.execute("CREATE TABLE UserDatas (key TEXT, isFavorite INT)")
-        self.jf.execute("INSERT INTO TypedBaseItems VALUES (?,?,'k')", (b"0123456789abcdef", str(self.single)))
+        self.jf.execute("CREATE TABLE BaseItems (Id TEXT, Path TEXT)")
+        self.jf.execute("CREATE TABLE UserData (ItemId TEXT, CustomDataKey TEXT, IsFavorite INT)")
+        self.jf.execute("CREATE TABLE LinkedChildren (ParentId TEXT, ChildId TEXT)")
+        self.jf.execute("INSERT INTO BaseItems VALUES ('AB-1',?)", (str(self.single),))
 
     @staticmethod
     def noise(path, seed, rate="128k", seconds=20):
@@ -407,10 +407,16 @@ class SinglesTests(Base):
         self.assertEqual(self.state(D)["state"], "done", "so it is not downloaded again")
 
     def test_favourites_and_playlists_are_respected(self):
-        self.jf.execute("INSERT INTO UserDatas VALUES ('k', 1)")
+        self.jf.execute("INSERT INTO UserData VALUES ('AB-1', 'k', 1)")
         self.replace()
         self.assertTrue(self.single.exists())
-        self.jf.execute("DELETE FROM UserDatas")
+        self.jf.execute("DELETE FROM UserData")
+        self.jf.execute("INSERT INTO UserData VALUES (?, 'ab-1', 1)", (jellyfin.PARKED,))
+        self.assertIn("favourite", singles._wanted_in_jellyfin(self.cfg, self.single), "lost by the upgrade")
+        self.jf.execute("DELETE FROM UserData")
+        self.jf.execute("INSERT INTO LinkedChildren VALUES ('list', 'AB-1')")
+        self.assertIn("playlist", singles._wanted_in_jellyfin(self.cfg, self.single))
+        self.jf.execute("DELETE FROM LinkedChildren")
         self.replace()
         self.assertTrue(self.single.exists(), "looked at again only the next day")
         with mock.patch.object(singles.time, "strftime", return_value="2099-01-01"):
@@ -443,22 +449,21 @@ class LyricsTests(Base):
     SYNCED = "[00:01.00] La la"
 
     def setUp(self):
-        import sqlite3
         super().setUp()
-        self.cfg.jellyfin_db = self.tmp / "library.db"
+        self.cfg.jellyfin_db = self.tmp / "jellyfin.db"
         self.cfg.artist_folders = {"Kanye West": "Kanye"}
         self.jf = sqlite3.connect(self.cfg.jellyfin_db, isolation_level=None)
         self.addCleanup(self.jf.close)
-        self.jf.execute("CREATE TABLE TypedBaseItems (guid BLOB, type TEXT, Path TEXT, Name TEXT, Artists TEXT, RunTimeTicks INT)")
-        self.jf.execute("CREATE TABLE mediastreams (ItemId BLOB, StreamType TEXT)")
+        self.jf.execute("CREATE TABLE BaseItems (Id TEXT, Type TEXT, Path TEXT, Name TEXT, Artists TEXT, RunTimeTicks INT)")
+        self.jf.execute("CREATE TABLE MediaStreamInfos (ItemId TEXT, StreamType INT)")
         self.asked = []
 
     def song(self, path, name="", artists=None, seconds=200):
         p = self.cfg.music_dir / path
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("x")
-        self.jf.execute("INSERT INTO TypedBaseItems VALUES (?,?,?,?,?,?)",
-                        (path.encode(), "X.Audio.Audio", str(p), name, artists, seconds * 10 ** 7))
+        self.jf.execute("INSERT INTO BaseItems VALUES (?,?,?,?,?,?)",
+                        (path, jellyfin.AUDIO, str(p), name, artists, seconds * 10 ** 7))
         return p
 
     def result(self, artist, title, duration=200, synced=SYNCED, plain="La la"):
@@ -520,6 +525,12 @@ class LyricsTests(Base):
             lyrics.fetch_missing(self.cfg, self.store, self.logs.append)
         self.assertTrue(self.store.lyrics_due(p))
 
+    def test_songs_with_lyrics_in_jellyfin_are_left_alone(self):
+        self.song("A/B/Song.m4a", "Song", "Artist")
+        self.jf.execute("INSERT INTO MediaStreamInfos VALUES ('A/B/Song.m4a', 0), ('A/B/Song.m4a', 5)")
+        self.fetch(self.result("Artist", "Song"))
+        self.assertEqual(self.asked, [])
+
     def test_small_batches(self):
         for i in range(5):
             self.song(f"A/B/Song{i}.m4a", f"Song{i}", "Artist")
@@ -530,12 +541,74 @@ class LyricsTests(Base):
         self.assertEqual(self.store.lyrics_counts()[1], 5)
 
 
+class JellyfinDatabaseTests(Base):
+    """Jellyfin's folder is not ours to write in, which matters when the database is idle."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = self.tmp / "data"
+        self.folder.mkdir()
+        self.file = self.folder / "jellyfin.db"
+        self.server = sqlite3.connect(self.file, isolation_level=None)
+        self.server.execute("PRAGMA journal_mode=WAL")
+        self.server.execute("CREATE TABLE BaseItems (Path TEXT, Type TEXT)")
+        self.add("a")
+        self.addCleanup(self.folder.chmod, 0o755)
+
+    def add(self, name):
+        self.server.execute("INSERT INTO BaseItems VALUES (?,?)", (name, jellyfin.AUDIO))
+
+    def close(self):
+        self.server.close()
+        os.utime(self.file, (1e9, 1e9))
+        self.file.chmod(0o444)
+        self.folder.chmod(0o555)
+
+    def test_idle_database_is_read_without_touching_the_folder(self):
+        self.close()
+        before = self.file.read_bytes()
+        with self.assertRaises(sqlite3.OperationalError):  # why the copy is needed at all
+            sqlite3.connect(f"file:{self.file}?mode=ro", uri=True).execute("SELECT * FROM BaseItems")
+        self.assertEqual(jellyfin.unknown(self.file, ["a", "b"]), ["b"])
+        self.assertEqual(os.listdir(self.folder), ["jellyfin.db"])
+        self.assertEqual(self.file.read_bytes(), before)
+
+    def test_busy_database_is_read_including_its_latest_changes(self):
+        self.folder.chmod(0o555)
+        with jellyfin.reading(self.file) as db:
+            count = lambda: db.execute("SELECT count(*) FROM BaseItems").fetchone()[0]
+            self.assertEqual(count(), 1)
+            self.add("b")
+            self.assertEqual(count(), 1, "one unchanging view")
+        self.assertEqual(jellyfin.unknown(self.file, ["a", "b"]), [])
+
+    def test_a_copy_taken_during_a_write_is_thrown_away(self):
+        self.close()
+        real = Path.read_bytes
+
+        def meanwhile(path):
+            data = real(path)
+            os.utime(path, (1.1e9, 1.1e9))
+            return data
+        with mock.patch.object(Path, "read_bytes", meanwhile):
+            self.assertIsNone(jellyfin._idle_copy(self.file))
+        self.assertIsNotNone(jellyfin._idle_copy(self.file))
+
+    def test_unreadable_database_is_an_error_not_an_empty_library(self):
+        self.close()
+        with mock.patch.object(jellyfin, "_idle_copy", return_value=None), mock.patch.object(jellyfin.time, "sleep"), \
+                self.assertRaises(sqlite3.Error):
+            jellyfin.unknown(self.file, ["a"])
+        with self.assertRaises(sqlite3.Error):
+            jellyfin.unknown(self.tmp / "missing.db", ["a"])
+
+
 class HistoryTests(Base):
     def collect(self, script):
         fake = self.tmp / "run.sh"
         fake.write_text("#!/bin/sh\n" + script)
         fake.chmod(0o755)
-        self.cfg.jellyfin_db = self.tmp / "library.db"
+        self.cfg.jellyfin_db = self.tmp / "jellyfin.db"
         with mock.patch.object(cli, "WRAPPED", fake), mock.patch.object(cli, "log", self.logs.append):
             cli._history(self.cfg, self.store)
         return {h["part"]: h for h in self.store.health()}

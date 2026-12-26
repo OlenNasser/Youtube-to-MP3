@@ -8,13 +8,13 @@ A match needs the right title, artist and length: wrong lyrics are worse than no
 import json
 import os
 import re
-import sqlite3
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import jellyfin
 from .albums import key
 from .singles import title_key
 from .youtube import NOISE
@@ -61,15 +61,9 @@ def fetch_missing(cfg, store, log, search=None, songs=15, seconds=90, pause=1.0)
 
 def _without_lyrics(cfg):
     """Songs in Jellyfin without lyrics. Its database is only read, and closed right away."""
-    db = sqlite3.connect(f"file:{cfg.jellyfin_db}?mode=ro", uri=True, timeout=10)
-    try:
-        rows = db.execute(
-            "SELECT Path, Name, Artists, RunTimeTicks FROM TypedBaseItems WHERE type LIKE '%Audio.Audio'"
-            " AND guid NOT IN (SELECT ItemId FROM mediastreams WHERE StreamType='Lyric')").fetchall()
-    finally:
-        db.close()
-    return [(Path(p), name or "", artists or "", (ticks or 0) / 1e7) for p, name, artists, ticks in rows
-            if p and cfg.music_dir in Path(p).parents]
+    return [(Path(p), name or "", artists or "", (ticks or 0) / 1e7)
+            for p, name, artists, ticks in jellyfin.without_lyrics(cfg.jellyfin_db)
+            if cfg.music_dir in Path(p).parents]
 
 
 def _sidecar(path):

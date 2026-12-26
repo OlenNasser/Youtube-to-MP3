@@ -96,7 +96,7 @@ def _import_seeds(db, paths):
     added = 0
     for tag, plays_path, library_path in list(_pending_seeds(db, paths)):
         rows = source.read_plays(plays_path)
-        library = source.read_library(library_path, "items", "userdatas")
+        library = source.read_old_library(library_path)
         db.execute("BEGIN IMMEDIATE")
         try:
             added += _write_plays(db, *_plan(db, rows), library)

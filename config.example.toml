@@ -4,7 +4,7 @@
 music = "/mnt/jellyfin/music"                      # the folder Jellyfin reads
 staging = "/mnt/jellyfin/beets"                    # same disk as music, not a Jellyfin library
 state = "~/.local/state/jellysync"
-jellyfin_db = "/var/lib/jellyfin/data/library.db"  # optional, only read, for `status`
+jellyfin_db = "/var/lib/jellyfin/data/jellyfin.db"  # optional, only read
 
 [options]
 min_free_gb = 5

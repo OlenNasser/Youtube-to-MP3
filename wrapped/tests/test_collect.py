@@ -4,9 +4,10 @@ import unittest
 from contextlib import closing
 from datetime import datetime
 
-from wrapped import collect, report, source, stats
+from jellysync.jellyfin import PARKED
+from wrapped import art, collect, report, source, stats
 
-from .fakes import Server
+from .fakes import Server, guid, old_library
 
 NOW = datetime(2026, 10, 5, 12).timestamp()
 DAY = 86400
@@ -97,15 +98,31 @@ class CollectTest(unittest.TestCase):
         self.server.play("2026-07-01 10:00:00", 1, 100)
         seed = self.paths.seed / "playback_reporting-2026-10-01.db"
         seed.write_bytes(self.paths.playback_db.read_bytes())
-        with closing(sqlite3.connect(self.paths.library_db)) as old, closing(
-                sqlite3.connect(self.paths.seed / "library-2026-10-01.db")) as new:
-            old.backup(new)
-            new.execute("ALTER TABLE TypedBaseItems RENAME TO items")
+        old_library(self.paths.seed / "library-2026-10-01.db", 1, "Alpha", 4)
         before = seed.read_bytes()
         self.server.run(self.paths.playback_db, "DELETE FROM PlaybackActivity")
         self.assertEqual(collect.collect(self.paths, NOW)["added"], 1)
         self.assertEqual(collect.collect(self.paths, NOW + 600)["added"], 0)
         self.assertEqual(seed.read_bytes(), before)
+        self.assertEqual((self.plays()[0]["title"], self.plays()[0]["resolved"]), ("Alpha", 1))
+        with closing(sqlite3.connect(self.paths.history)) as db:
+            self.assertEqual(db.execute("SELECT day, plays FROM snapshots ORDER BY day").fetchall(),
+                             [("2026-10-01", 4), ("2026-10-05", 7)])
+
+    def test_counts_and_favourites_the_upgrade_parked_are_still_found(self):
+        self.server.song(5, "Parked")
+        self.server.count(PARKED, guid(5).lower(), 6, favorite=1)
+        self.server.count(PARKED, "a song that is gone", 9)
+        _, songs = source.read_library(self.paths.library_db).lifetime()
+        self.assertEqual({s["title"]: (s["plays"], s["favorite"]) for s in songs}, {"Alpha": (7, 0), "Parked": (6, 1)})
+
+    def test_cover_of_an_artist_is_found(self):
+        self.server.run(self.paths.library_db, "INSERT INTO BaseItems (Id, Type, Name) VALUES"
+                        " ('0F0F0F0F-0000-0000-0000-000000000000','MediaBrowser.Controller.Entities.Audio.MusicArtist','Nobody')")
+        self.server.run(self.paths.library_db, "INSERT INTO BaseItemImageInfos VALUES"
+                        " ('0F0F0F0F-0000-0000-0000-000000000000', 0, '%MetadataPath%/a.jpg')")
+        covers = art.Covers(source.read_library(self.paths.library_db), "/meta")
+        self.assertEqual(covers._cached_image(covers.artists["nobody"]), "/meta/a.jpg")
 
     def assert_failure_leaves_history_alone(self, break_it):
         self.server.play("2026-10-01 10:00:00", 1, 100)
@@ -135,6 +152,10 @@ class CollectTest(unittest.TestCase):
     def test_unreadable_times_everywhere_are_reported(self):
         self.assert_failure_leaves_history_alone(
             lambda: self.server.run(self.paths.playback_db, "UPDATE PlaybackActivity SET DateCreated='?'"))
+
+    def test_changed_library(self):
+        self.assert_failure_leaves_history_alone(lambda: self.server.run(
+            self.paths.library_db, "ALTER TABLE UserData RENAME COLUMN PlayCount TO Plays"))
 
     def test_locked_database(self):
         def lock():

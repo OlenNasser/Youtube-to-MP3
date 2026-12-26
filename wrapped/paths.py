@@ -15,7 +15,7 @@ class Paths:
 
     @property
     def library_db(self):
-        return self.jellyfin / "data/library.db"
+        return self.jellyfin / "data/jellyfin.db"
 
     @property
     def metadata(self):
