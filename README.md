@@ -72,8 +72,9 @@ them in `deploy/` if yours differ.
   With `discord_webhook` set, both also go to a Discord channel. If one of the two cannot be reached, only
   that one is tried again.
 - **One copy per recording.** When an album contains a song you had as a single, the single is
-  moved to `beets/.replaced-singles`, unless it is a favourite or in a Jellyfin playlist. A new
-  single is skipped if an album already has it. Titles, length and audio must all match.
+  moved to `beets/.replaced-singles`, unless it is a favourite or in a Jellyfin playlist of
+  your own (the self-updating "[Smart]" ones do not count). A new single is skipped if an album
+  already has it. Titles, length and audio must all match.
 - **Lyrics.** Songs that Jellyfin has no lyrics for are looked up on LRCLIB (only artist and
   title are sent) and saved next to the song. Misses are tried again after a day, a week, then monthly.
 - Taking a song off a playlist never deletes the music.

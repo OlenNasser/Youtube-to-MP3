@@ -1,8 +1,8 @@
 """One copy per recording: the album's copy wins over a loose single.
 
 Two files count as the same only if title, length and audio fingerprint all agree. A single
-that is a Jellyfin favourite or in a playlist is left alone, and so is everything whenever
-that cannot be checked. Replaced singles are moved aside, never deleted.
+that is a Jellyfin favourite or in a playlist somebody made (not a "[Smart]" one, which fills itself)
+is left alone, and so is everything whenever that cannot be checked. Replaced singles are moved aside, never deleted.
 """
 
 import filecmp
@@ -127,7 +127,9 @@ def _wanted_in_jellyfin(cfg, path):
             return reason
         folder = cfg.jellyfin_db.parent / "playlists"
         for f in [f for d in os.scandir(folder) if d.is_dir() for f in Path(d.path).glob("*.xml")]:
-            if str(path) in html.unescape(f.read_text("utf-8")):
+            text = html.unescape(f.read_text("utf-8"))
+            name = re.search(r"<LocalTitle>(.*?)</LocalTitle>", text)
+            if str(path) in text and not (name and jellyfin.is_smart(name[1])):
                 return "it is in a playlist"
     except (sqlite3.Error, OSError, ValueError, TypeError) as e:
         return f"Jellyfin's favourites cannot be checked ({e})"

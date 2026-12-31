@@ -381,10 +381,10 @@ class SinglesTests(Base):
         (self.tmp / "jf" / "playlists" / "Mine").mkdir(parents=True)
         self.jf = sqlite3.connect(self.cfg.jellyfin_db, isolation_level=None)
         self.addCleanup(self.jf.close)
-        self.jf.execute("CREATE TABLE BaseItems (Id TEXT, Path TEXT)")
+        self.jf.execute("CREATE TABLE BaseItems (Id TEXT, Path TEXT, Name TEXT)")
         self.jf.execute("CREATE TABLE UserData (ItemId TEXT, CustomDataKey TEXT, IsFavorite INT)")
         self.jf.execute("CREATE TABLE LinkedChildren (ParentId TEXT, ChildId TEXT)")
-        self.jf.execute("INSERT INTO BaseItems VALUES ('AB-1',?)", (str(self.single),))
+        self.jf.execute("INSERT INTO BaseItems VALUES ('AB-1',?,'Song')", (str(self.single),))
 
     @staticmethod
     def noise(path, seed, rate="128k", seconds=20):
@@ -424,6 +424,26 @@ class SinglesTests(Base):
         self.assertFalse(self.single.exists())
         (self.tmp / "jf/playlists/Mine/playlist.xml").write_text(f"<Path>{self.single}</Path>")
         self.assertIn("playlist", singles._wanted_in_jellyfin(self.cfg, self.single))
+
+    def test_playlists_that_fill_themselves_do_not_count(self):
+        xml = self.tmp / "jf/playlists/Mine/playlist.xml"
+        text = "<Item><LocalTitle>{}</LocalTitle><Path>" + str(self.single) + "</Path></Item>"
+        self.jf.execute("INSERT INTO BaseItems VALUES ('smart', NULL, 'Most Played [Smart]'), ('own', NULL, 'Smart Songs')")
+        self.jf.execute("INSERT INTO LinkedChildren VALUES ('smart', 'AB-1')")
+        xml.write_text(text.format("Most Played [Smart]"))
+        self.assertIsNone(singles._wanted_in_jellyfin(self.cfg, self.single))
+        xml.write_text(text.format("Smart Songs"))
+        self.assertIn("playlist", singles._wanted_in_jellyfin(self.cfg, self.single), "own playlist, in its file")
+        xml.write_text(text.format("Most Played [Smart]"))
+        self.jf.execute("INSERT INTO LinkedChildren VALUES ('own', 'AB-1')")
+        self.assertIn("playlist", singles._wanted_in_jellyfin(self.cfg, self.single), "own playlist as well as a smart one")
+        self.jf.execute("DELETE FROM LinkedChildren WHERE ParentId='own'")
+        self.jf.execute("INSERT INTO UserData VALUES ('AB-1', 'k', 1)")
+        self.assertIn("favourite", singles._wanted_in_jellyfin(self.cfg, self.single))
+        self.jf.execute("DELETE FROM UserData")
+        self.replace()
+        self.assertFalse(self.single.exists())
+        self.assertTrue((singles.set_aside_dir(self.cfg) / "Non-Album/Artist/Song.m4a").is_file())
 
     def test_any_doubt_keeps_the_single(self):
         self.cfg.jellyfin_db = self.tmp / "nope.db"

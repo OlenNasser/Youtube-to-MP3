@@ -14,6 +14,8 @@ LYRIC = 5  # MediaStreamInfos.StreamType
 # Plays and favourites Jellyfin could not match to a song are parked under this item.
 # The upgrade from 10.10 did that to some that do belong to one; CustomDataKey still says which.
 PARKED = "00000000-0000-0000-0000-000000000001"
+# The SmartLists add-on ends the names of its self-updating playlists with this.
+SMART = "[Smart]"
 
 
 @contextmanager
@@ -87,6 +89,11 @@ def unknown(path, files):
     return [f for f in files if str(f) not in known]
 
 
+def is_smart(playlist):
+    """Whether a playlist fills itself. Nobody picked its songs, so it is no reason to keep one."""
+    return bool(playlist) and playlist.strip().endswith(SMART)
+
+
 def wanted(path, file):
     """Why somebody would miss this file in Jellyfin, or None."""
     with reading(path) as db:
@@ -97,6 +104,8 @@ def wanted(path, file):
             if db.execute("SELECT 1 FROM UserData WHERE IsFavorite=1 AND (ItemId=? OR ItemId=? AND lower(CustomDataKey)=?)",
                           (i, PARKED, i.lower())).fetchone():
                 return "it is a favourite"
-            if db.execute("SELECT 1 FROM LinkedChildren WHERE ChildId=?", (i,)).fetchone():
+            lists = db.execute("SELECT p.Name FROM LinkedChildren l LEFT JOIN BaseItems p ON p.Id=l.ParentId"
+                               " WHERE l.ChildId=?", (i,)).fetchall()
+            if not all(is_smart(name) for name, in lists):
                 return "it is in a playlist"
     return None
